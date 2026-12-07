@@ -82,6 +82,32 @@ describe('版番号の整合', () => {
       `版がズレている: reitou.html=${r[1]} / kemuri-data.js=${data[1]}`);
   });
 
+  /* ここが穴だった。2026-10-26 の変更で kemuri-core/data の ?v= だけを上げ、
+     site-notice / kemuri-backup / pos-source と HTML_BUILD を置き忘れた。
+     その結果⚙️設定の「アプリの版」が1か月半古い日付を出したまま
+     「✓ 最新です」と言っていた。「どの版が入っているか」は
+     別の入れ物を切り分けるのに使っているので、嘘をつかせない。 */
+  test('すべての ?v= が HTML_BUILD と一致する', () => {
+    const data = read('kemuri-data.js').match(/BUILD:\s*'([^']+)'/);
+    assert.ok(data, 'kemuri-data.js に BUILD が無い');
+    const want = data[1].replace(/-/g, '');     /* 2026-12-07a -> 20261207a */
+
+    const bad = [];
+    for (const f of listFiles('.html')) {
+      const src = read(f);
+      /* その画面自身の版も、宣言しているなら揃っていること */
+      const own = src.match(/HTML_BUILD\s*=\s*'([^']+)'/);
+      if (own && own[1] !== data[1]) bad.push(`${f}: HTML_BUILD=${own[1]}`);
+      /* 読み込んでいる JS の ?v= は一つ残らず揃っていること */
+      for (const m of src.matchAll(/src="([^"]+?)\?v=([0-9a-z]+)"/g)) {
+        if (m[2] !== want) bad.push(`${f}: ${m[1]}?v=${m[2]}`);
+      }
+    }
+    assert.deepEqual(bad, [], 
+      `版が揃っていない（あるべき値 ${want} / ${data[1]}）:\n  ` + bad.join('\n  ') +
+      '\n→ 共通JSを変えたら ?v= と HTML_BUILD と KemuriData.BUILD を全部揃える。');
+  });
+
   test('kemuri-core.js と kemuri-data.js の ?v= が全ファイルで揃っている', () => {
     const bad = [];
     for (const js of ['kemuri-core.js', 'kemuri-data.js']) {
