@@ -23,6 +23,11 @@ concurrency:
   group: deploy-memo-xserver
   cancel-in-progress: false
 
+# このワークフローはチェックアウトしてFTPで送るだけなので、読み取りだけあればよい。
+# 明示しないとリポジトリの既定権限（書き込みを含むことがある）をそのまま受け継ぐ。
+permissions:
+  contents: read
+
 jobs:
   deploy:
     if: github.ref == 'refs/heads/main'
