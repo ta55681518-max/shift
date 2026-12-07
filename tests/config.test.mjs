@@ -52,6 +52,8 @@ describe('保存形式（localStorage キー）', () => {
       'kemuri_pos_source',           // POS取得元の選択
       'kemuri_ai_pass',              // AIの合言葉（端末のみ）
       'kemuri_ai_cache_v1',          // AI返答の控え
+      'kmtest_nouhin_v1',            // 納品書の読み取り（テスト版）。NOUHIN_TEST=true の間だけ
+      'kemuri_nouhin_v1',            // 同じく本番用。NOUHIN_TEST=false にしたとき
       /* localStorage キーではないが、同じ綴りで現れるもの */
       'kemuri_hacchu',               // hacchu.html のバックアップJSONの app 識別子
     ];
