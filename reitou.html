@@ -201,8 +201,45 @@
          opacity:0;transition:opacity .25s;pointer-events:none;z-index:90;max-width:90%;text-align:center;}
   .toast.show{opacity:.96;}
 </style>
+<!-- 古いURLの見張り（site-notice.js が読めなくても必ず動くよう、ここに直接書く）。
+     旧Netlify・旧GitHub Pagesで開かれたら、本体より先に保存と通信を止める。
+     site-notice.js の案内が出なかったときは、最低限の «引っ越しました» を出す。新しい場所では何もしない。 -->
+<script>
+(function () {
+  var h = (location.hostname || '').toLowerCase(), N = 'comfy-khapse-8a3cae.netlify.app';
+  if (!(h === N || h.slice(-(N.length + 2)) === '--' + N || h.indexOf('github.io') >= 0)) return;
+  window.__kemuriMoving = 1; window.__kemuriFrozen = 1;
+  var no = function () {};
+  try { Storage.prototype.setItem = no; Storage.prototype.removeItem = no; Storage.prototype.clear = no; } catch (e) {}
+  try { window.fetch = function () { return Promise.reject(new TypeError('引っ越したページなので通信しません')); }; } catch (e) {}
+  try { XMLHttpRequest.prototype.open = XMLHttpRequest.prototype.send = function () { throw new Error('引っ越したページなので通信しません'); }; } catch (e) {}
+  try { if (navigator.sendBeacon) navigator.sendBeacon = function () { return false; }; } catch (e) {}
+  document.addEventListener('DOMContentLoaded', function () {
+    setTimeout(function () {
+      if (document.getElementById('kemuri-moved') || document.getElementById('kemuri-moved-fallback')) return;
+      var p = (location.pathname.split('/').pop() || '').toLowerCase();
+      if (p && p.indexOf('.') < 0) p += '.html';
+      var d = document.createElement('div');
+      d.id = 'kemuri-moved-fallback';
+      d.setAttribute('style', 'position:fixed;inset:0;z-index:2147483647;background:#fff8f0;color:#3a2a1e;'
+        + 'padding:48px 20px;text-align:center;font:16px/1.8 -apple-system,"Hiragino Sans",sans-serif');
+      d.innerHTML = '<b style="font-size:21px;color:#b3261e">このアプリは引っ越しました</b><br>'
+        + 'ここ（古いほう）では入力できません。<br><br>';
+      /* 行き先は、?… と #…（POSの取り込みボタンから来たときの売上）もそのまま付けて送る。
+         文字をつないだHTMLではなく、リンクの部品に直接入れる（変な文字が入っても崩れないように） */
+      var a = document.createElement('a');
+      a.href = 'https://kanri.kemuriya-shuri.com/' + p + location.search + location.hash;
+      a.setAttribute('style', 'display:inline-block;background:#b3261e;color:#fff;'
+        + 'text-decoration:none;border-radius:14px;padding:14px 22px;font-weight:700');
+      a.textContent = '新しいほうを開く →';
+      d.appendChild(a);
+      document.body.appendChild(d);
+    }, 0);
+  });
+})();
+</script>
 <!-- 古いURLのお知らせ。アプリ本体より先に読む（取り込みボタンの売上を読み取られる前に新しいURLへ送るため） -->
-<script src="site-notice.js?v=20261207a"></script>
+<script src="site-notice.js?v=20261208a"></script>
 </head>
 <body>
 <div id="app">
@@ -229,11 +266,11 @@
 <input type="file" id="dayfile" multiple accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values,text/plain,application/csv,application/vnd.ms-excel" onchange="onPickDaily(this)">
 
 <!-- 共通の土台（小道具・売上履歴）と、売上の取得層。アプリ本体より先に読む -->
-<script src="kemuri-core.js?v=20261207a"></script>
-<script src="kemuri-backup.js?v=20261207a"></script>
-<script src="pos-source.js?v=20261207a"></script>
+<script src="kemuri-core.js?v=20261208a"></script>
+<script src="kemuri-backup.js?v=20261208a"></script>
+<script src="pos-source.js?v=20261208a"></script>
 <!-- 日別売上の読み取り（dailyFromCsv）と保存（daily.importRows）はここにある -->
-<script src="kemuri-data.js?v=20261207a"></script>
+<script src="kemuri-data.js?v=20261208a"></script>
 
 <script>
 /* ============================================================
@@ -284,7 +321,7 @@ const REASONS = ['棚卸（数え直し）','廃棄','まかない','こぼし�
    pos … POSの売上から自動で在庫を引くかどうか。
          調味料や備品は「1皿でどれだけ減るか」が決まらないので棚卸だけで回す。
    ※ k（キー）は保存したデータに残るので、後から変えないこと。名前と絵文字は変えてよい。 */
-const HTML_BUILD = '2026-12-07a';            /* JSの ?v= と揃えること */
+const HTML_BUILD = '2026-12-08a';            /* JSの ?v= と揃えること */
 const CATS = [
   { k:'frozen', name:'冷凍',         ic:'🧊', pos:true  },
   { k:'fresh',  name:'生鮮',         ic:'🥬', pos:true  },
