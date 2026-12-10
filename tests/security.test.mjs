@@ -12,7 +12,8 @@ const CLIENT_FILES = [...listFiles('.js'), ...listFiles('.html')];
 /* クライアント側から通信してよい相手。ここに無いホストが現れたらテストを落とす。
    新しい送信先を足すのは «人間が承認する変更» であって、AIの自動マージ対象ではない。 */
 const ALLOWED_HOSTS = Object.freeze([
-  'comfy-khapse-8a3cae.netlify.app',  // 自分の本番URL
+  'comfy-khapse-8a3cae.netlify.app',  // 自分の本番URL（旧本番）
+  'kanri.kemuriya-shuri.com',          // 新しい本番（Xserver）。旧URLの引っ越し案内のリンクと #pos= の送り直し先（2026-12-08 オーナー承認）
   'script.google.com',                 // シフト希望・予約・串在庫共有のGAS
   'line.me',                           // LINE共有スキーム
   'developers.line.biz',               // コメント内のドキュメントURL
