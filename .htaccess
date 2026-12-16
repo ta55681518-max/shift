@@ -5,6 +5,8 @@ RewriteEngine On
 RewriteRule ^api/(ai|weather)/?$ api/$1.php [L,QSA]
 # 部品ファイルは直接開かせない
 RewriteRule ^api/_common\.php$ - [F,L]
+# 自動アップロードの記録（ファイル名の一覧）は外から読ませない
+RewriteRule ^\.ftp-deploy - [F,L]
 # アプリはこの端末のデータを見るので、古いHTML・JSが残らないようにする
 <IfModule mod_headers.c>
   <FilesMatch "\.(html|js)$">
