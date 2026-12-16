@@ -6,10 +6,19 @@
 #                                 （環境 kanri-production の承認を押すまで止まる）
 #
 # ・FTPのIDや合言葉は GitHub の Secrets に置く（ここには書かない）。音声メモと同じ4つを使う。
-# ・送るのは「公開してよいファイル」だけ。決まりは下の「送るファイルを集める」に書く。
+# ・送るのは、下の「送るファイルを集める」の一覧に名前で書いたファイルだけ。
+#   一覧に無いものは送らない。新しいページを足すときは、一覧にも足す。
 # ・サーバーで作られるデータ（AIの回数制限の記録・天気の控え・config.php）は
 #   公開フォルダの外（kemuri-private）にあるので、送らないし消さない。
 # ・このワークフローは main・develop では動かない（Netlify とは関係しない）。
+# ・本番は、環境 kanri-production に承認者が付いていなければ上げずに止まる。
+#
+# 【途中で失敗したとき】
+#   FTPは1個ずつ上げるので、途中で切れると新旧のファイルが混ざったまま残ることがある。
+#   失敗の印（赤い×）が出たら、まず Actions の画面で「Re-run jobs」を押してもう一度流す
+#   （同じ中身を上げ直すだけ）。それでもだめなら、枝を1つ前の版に戻すPRを入れれば、
+#   前の版が上がり直す。どちらでも直らないときは、ファイル管理画面から手で上げる。
+#   データは端末のブラウザと公開フォルダの外にあるので、どの場合も消えない。
 # ============================================================
 name: 管理アプリをXserverへ
 
@@ -21,7 +30,7 @@ on:
       - '**.md'
   workflow_dispatch:
 
-# 同じ行き先へは1つずつ。途中で止めない（半分だけ上がった状態を作らない）
+# 同じ行き先へは1つずつ。あとから来たものが、上げている途中のものを止めない
 concurrency:
   group: deploy-kanri-${{ github.ref_name }}
   cancel-in-progress: false
@@ -34,6 +43,9 @@ jobs:
     name: 行き先を決める
     runs-on: ubuntu-latest
     timeout-minutes: 2
+    permissions:
+      contents: read
+      actions: read      # 環境の承認者の設定を読むため
     outputs:
       env: ${{ steps.t.outputs.env }}
       host: ${{ steps.t.outputs.host }}
@@ -54,6 +66,22 @@ jobs:
               echo "::error::この枝（$GITHUB_REF）からはアップロードしません"
               exit 1 ;;
           esac
+
+      # 本番の環境が無い・承認者が付いていないまま動くと、承認なしで本番に上がってしまう。
+      # その場合（設定が読めないときも）は、上げずに止める。
+      - name: 本番に承認者が付いているか確認
+        if: github.ref == 'refs/heads/xserver-prod-v2'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          n=$(gh api "repos/${GITHUB_REPOSITORY}/environments/kanri-production" \
+                --jq '[.protection_rules[]? | select(.type == "required_reviewers") | .reviewers[]?] | length' 2>/dev/null || echo "")
+          if ! [ "${n:-0}" -ge 1 ] 2>/dev/null; then
+            echo "::error::環境 kanri-production が無いか、承認者が付いていません。Settings → Environments で付けてから流し直してください。本番には上げません"
+            exit 1
+          fi
+          echo "  OK   本番の承認者 ${n}人"
 
   deploy:
     name: アップロードと確認
@@ -98,26 +126,66 @@ jobs:
       - name: 送るファイルを集める
         run: |
           set -euo pipefail
-          # 送るのは「いちばん上の階の .html .js .png .jpg」と .htaccess と api/*.php だけ。
-          # 下の名前は、上の決まりに当てはまっても送らない（Netlify用・控え・メモ）。
-          NEVER='^(netlify\.toml|HANDOFF\.md|order-gas\.gs)$'
-          # テスト専用のファイル。本番の枝に入っていたら、まちがって混ざったとみなして止める
-          TEST_ONLY='^(test-env\.js|kemuri-errlog\.js|test-icon\.png|backup-inspect\.html|iphone-check\.html|locks-check\.html|restore-drill\.html|storage-check\.html)$'
+          # ★ 送るのは、ここに名前を書いたファイルだけ。一覧に無いものは、どんな名前でも送らない。
+          #   新しいページや画像を足すときは、ここにも足す（足さないと上がらない）。
+          # 本番とテストの両方に置くもの（23個）
+          PROD_FILES=(
+            .htaccess
+            api/_common.php
+            api/ai.php
+            api/weather.php
+            dashboard.html
+            hacchu-icon.png
+            hacchu.html
+            index.html
+            kemuri-backup.js
+            kemuri-cal.js
+            kemuri-core.js
+            kemuri-data.js
+            kushiyaki.html
+            order-photo.jpg
+            order.html
+            pos-source.js
+            reitou-bm-source.js
+            reitou-bm.js
+            reitou-bookmark.html
+            reitou-button.html
+            reitou.html
+            site-notice.js
+            串在庫管理アプリアイコン.png
+          )
+          # テストにだけ置くもの（8個）。本番には送らない
+          TEST_FILES=(
+            backup-inspect.html
+            iphone-check.html
+            kemuri-errlog.js
+            locks-check.html
+            restore-drill.html
+            storage-check.html
+            test-env.js
+            test-icon.png
+          )
+          FILES=("${PROD_FILES[@]}")
+          [ "$KIND" = test ] && FILES+=("${TEST_FILES[@]}")
           mkdir -p _site/api
           : > _site.list
-          for f in * .htaccess; do
-            [ -f "$f" ] || continue
-            echo "$f" | grep -Eq '\.(html|js|png|jpg)$|^\.htaccess$' || continue
-            echo "$f" | grep -Eq "$NEVER" && continue
-            if echo "$f" | grep -Eq "$TEST_ONLY" && [ "$KIND" = prod ]; then
-              echo "::error::テスト専用のファイル $f が本番の枝に入っています。本番には置きません"
+          for f in "${FILES[@]}"; do
+            if [ ! -f "$f" ]; then
+              echo "::error::一覧にある $f が枝にありません。消したなら一覧からも消してください"
               exit 1
             fi
             cp -p -- "$f" "_site/$f"; echo "$f" >> _site.list
           done
-          for f in api/*.php; do cp -p -- "$f" "_site/$f"; echo "$f" >> _site.list; done
-          [ -f _site/.htaccess ] || { echo "::error::.htaccess がありません"; exit 1; }
-          [ -f _site/api/_common.php ] || { echo "::error::api/_common.php がありません"; exit 1; }
+          # 一覧に無いページ・部品が枝にあれば知らせる（送らない。足し忘れに気づくため）
+          for f in *.html *.js api/*.php; do
+            [ -f "$f" ] || continue
+            grep -Fxq -- "$f" _site.list && continue
+            if [ "$KIND" = prod ] && printf '%s\n' "${TEST_FILES[@]}" | grep -Fxq -- "$f"; then
+              echo "::warning::テスト専用の $f が本番の枝にあります（本番には送りません）"
+            elif [ "$KIND" = prod ] || ! printf '%s\n' "${TEST_FILES[@]}" | grep -Fxq -- "$f"; then
+              echo "::warning::$f は一覧に無いので送りません。必要なら一覧に足してください"
+            fi
+          done
           echo "送るファイル（$(wc -l < _site.list)個）:"; cat _site.list
 
       - name: Xserverへアップロード
@@ -145,12 +213,14 @@ jobs:
             want=$(sha256sum "_site/$f" | cut -d' ' -f1)
             url="https://${HOST}/$(node -e 'process.stdout.write(process.argv[1].split("/").map(encodeURIComponent).join("/"))' "$f")"
             ok=0
+            code=000
             for i in 1 2 3 4 5; do
-              got=$(curl -s --max-time 20 "${url}?deploy=${GITHUB_RUN_ID}-${i}" | sha256sum | cut -d' ' -f1)
-              [ "$got" = "$want" ] && { ok=1; break; }
+              rm -f got.bin
+              code=$(curl -s -o got.bin -w '%{http_code}' --max-time 20 "${url}?deploy=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${i}" || echo 000)
+              if [ "$code" = 200 ] && [ -f got.bin ] && [ "$(sha256sum got.bin | cut -d' ' -f1)" = "$want" ]; then ok=1; break; fi
               sleep 5
             done
-            if [ "$ok" = 1 ]; then echo "  OK   $f"; else echo "  NG   $f（中身がちがう）"; FAIL=1; fi
+            if [ "$ok" = 1 ]; then echo "  OK   $f"; else echo "  NG   $f（HTTP ${code}、または中身がちがう）"; FAIL=1; fi
           done < _site.list
           [ "$FAIL" = 0 ]
 
@@ -183,3 +253,14 @@ jobs:
           echo "- 行き先: https://${HOST}/" >> "$GITHUB_STEP_SUMMARY"
           echo "- 枝: ${GITHUB_REF_NAME}（${GITHUB_SHA::7}）" >> "$GITHUB_STEP_SUMMARY"
           echo "- 結果: ${{ job.status }}" >> "$GITHUB_STEP_SUMMARY"
+          if [ "${{ job.status }}" != "success" ]; then
+            {
+              echo ""
+              echo "**途中で止まりました。新しいファイルと古いファイルが混ざっているかもしれません。**"
+              echo "1. この画面の右上「Re-run jobs」で、もう一度流す（同じ中身を上げ直すだけ）"
+              echo "2. それでもだめなら、枝を1つ前の版に戻すPRを入れる（前の版が上がり直す）"
+              echo "3. どちらでも直らないときは、ファイル管理画面から手で上げる"
+              echo ""
+              echo "データは端末のブラウザと公開フォルダの外にあるので、消えていません。"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
