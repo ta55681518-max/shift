@@ -128,9 +128,11 @@
       '⚠️ これは<u>古いほう</u>のアプリです<br>'
       + '<span style="font-weight:400;font-size:13px">'
       + 'ここで入力しても、新しいほうには入りません。</span>'
-      + '<a href="' + newUrl(location.hash) + '" style="display:block;margin-top:10px;background:#fff;color:#b3261e;'
+      + '<a id="kemuri-old-link" style="display:block;margin-top:10px;background:#fff;color:#b3261e;'
       + 'text-align:center;text-decoration:none;border-radius:12px;padding:13px;font-size:16px;'
       + 'font-weight:700">新しいほうを開く →</a>';
+    /* 行き先（URLの ?… #… を含む）は HTML の文字につながず、リンクの部品に直接入れる（変な文字が入っても崩れないように） */
+    bar.querySelector('#kemuri-old-link').href = newUrl(location.hash);
     var b = document.body;
     if (b) b.insertBefore(bar, b.firstChild);
   }
@@ -208,7 +210,6 @@
       'padding:calc(28px + env(safe-area-inset-top)) 20px calc(28px + env(safe-area-inset-bottom))',
       'box-sizing:border-box', 'line-height:1.7', FONT
     ].join(';'));
-    var link = newUrl('');
     cover.innerHTML =
       '<div style="max-width:440px;margin:0 auto">'
       + '<div style="font-size:44px;text-align:center">🚚</div>'
@@ -216,7 +217,7 @@
       + '<p style="font-size:15px;margin:0 0 10px">ここは<b>古いほう</b>です。ここでは入力できません。</p>'
       + '<p style="font-size:15px;margin:0 0 18px">これからは <b>新しいほう</b>（' + XSERVER_HOST + '）を使ってください。'
       + 'ホーム画面のアイコンも、新しいほうのアイコンを使ってください。</p>'
-      + '<a href="' + link + '" style="display:block;background:#b3261e;color:#fff;text-align:center;'
+      + '<a id="kemuri-moved-link" style="display:block;background:#b3261e;color:#fff;text-align:center;'
       + 'text-decoration:none;border-radius:14px;padding:16px;font-size:17px;font-weight:700">新しいほうを開く →</a>'
       + '<div style="margin-top:34px;padding-top:16px;border-top:1px solid #e3d3c3;font-size:13px;color:#7a6656">'
       + (isHacchu
@@ -232,6 +233,8 @@
           + 'border:1px solid #b9a594;background:#fff;color:#5a4636;font-size:14px">控えを書き出す</button>')
       + '<p id="kemuri-moved-msg" style="margin:8px 0 0;min-height:1.5em"></p>'
       + '</div></div>';
+    /* 行き先（URLの ?… #… を含む）は HTML の文字につながず、リンクの部品に直接入れる（変な文字が入っても崩れないように） */
+    cover.querySelector('#kemuri-moved-link').href = newUrl(location.hash);
     document.body.appendChild(cover);
     document.documentElement.style.overflow = 'hidden';
     document.getElementById('kemuri-moved-backup').addEventListener('click', function () {
