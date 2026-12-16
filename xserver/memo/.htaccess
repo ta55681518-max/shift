@@ -1,0 +1,4 @@
+# 音声メモ：自動アップロードの記録（ファイル名の一覧）は外から読ませない
+<Files ".ftp-deploy-sync-state.json">
+  Require all denied
+</Files>
