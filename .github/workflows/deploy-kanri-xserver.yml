@@ -68,20 +68,23 @@ jobs:
           esac
 
       # 本番の環境が無い・承認者が付いていないまま動くと、承認なしで本番に上がってしまう。
-      # その場合（設定が読めないときも）は、上げずに止める。
+      # 本番の枝では、その場合（設定が読めないときも）上げずに止める。
+      # テストの枝では、本番の前に「設定が読めるか」を試すだけ（読めなくても止めず、注意を出す）。
       - name: 本番に承認者が付いているか確認
-        if: github.ref == 'refs/heads/xserver-prod-v2'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -uo pipefail
           n=$(gh api "repos/${GITHUB_REPOSITORY}/environments/kanri-production" \
-                --jq '[.protection_rules[]? | select(.type == "required_reviewers") | .reviewers[]?] | length' 2>/dev/null || echo "")
-          if ! [ "${n:-0}" -ge 1 ] 2>/dev/null; then
-            echo "::error::環境 kanri-production が無いか、承認者が付いていません。Settings → Environments で付けてから流し直してください。本番には上げません"
+                --jq '[.protection_rules[]? | select(.type == "required_reviewers") | .reviewers[]?] | length' 2>/dev/null) || n=""
+          if [ "${n:-0}" -ge 1 ] 2>/dev/null; then
+            echo "  OK   本番の承認者 ${n}人"
+          elif [ "$GITHUB_REF" = "refs/heads/xserver-prod-v2" ]; then
+            echo "::error::環境 kanri-production が無いか、承認者が付いていない（または設定が読めない）。Settings → Environments で付けてから流し直してください。本番には上げません"
             exit 1
+          else
+            echo "::warning::（テストなので続けます）本番の承認者が読めませんでした。環境 kanri-production がまだ無いか、承認者が0人か、読む権限が足りません。本番の前に確かめます"
           fi
-          echo "  OK   本番の承認者 ${n}人"
 
   deploy:
     name: アップロードと確認
@@ -216,7 +219,7 @@ jobs:
             code=000
             for i in 1 2 3 4 5; do
               rm -f got.bin
-              code=$(curl -s -o got.bin -w '%{http_code}' --max-time 20 "${url}?deploy=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${i}" || echo 000)
+              code=$(curl -s -o got.bin -w '%{http_code}' --max-time 20 "${url}?deploy=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${i}") || true
               if [ "$code" = 200 ] && [ -f got.bin ] && [ "$(sha256sum got.bin | cut -d' ' -f1)" = "$want" ]; then ok=1; break; fi
               sleep 5
             done
@@ -230,7 +233,7 @@ jobs:
           FAIL=0
           expect() {  # 期待するHTTPの番号 説明 curlの引数…
             want="$1"; label="$2"; shift 2
-            got=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$@" || echo 000)
+            got=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$@") || true
             if echo "$got" | grep -Eq "^(${want})$"; then echo "  OK   ${label} → ${got}"
             else echo "  NG   ${label} → ${got}（期待 ${want}）"; FAIL=1; fi
           }
