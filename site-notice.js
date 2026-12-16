@@ -5,10 +5,14 @@
    　① GitHub Pages（ta55681518-max.github.io）→ Netlify（comfy-khapse-8a3cae.netlify.app）
    　② 2026-11-19：冷凍在庫・売上原価 を Netlify → Xserver（kanri.kemuriya-shuri.com）
    　　串焼き在庫（休止中）も、再開するときは Xserver 側を使う。
-   　　シフト希望・オードブルご予約・発注は、まだ Netlify で使っている。
+   　③ シフト希望・オードブルご予約・発注 も Xserver へ（シフトの1月分しめきり 2026-12-26 の後に切り替え）。
 
    データは «ブラウザ × URL» ごとに別なので、URLが違えば中身も別。
    古いURLで入力すると、新しいほうには入らない。
+
+   ■ 自動で飛ばすページ（JUMP：シフト希望・オードブルご予約）を古いURLで開いたとき
+   　端末に保存しているデータが無く、送り先（Google）も新旧で同じなので、
+   　読み込みの最初に新しいURLへそのまま送る（?… と #… も付けたまま）。
 
    ■ 引っ越したページ（MOVED）を古いURL（Netlify・GitHub Pages）で開いたとき
    　・«#pos=…» つき（POSの取り込みボタンから来た）なら、読み取られる前に
@@ -19,11 +23,12 @@
    　・それ以外は、画面全体を「引っ越しました」の案内で覆って、入力できなくする。
    　　データは消さない。念のため «控えを書き出す» ボタンだけ残す
    　　（古いアイコンに入力してしまったときに、あとで取り出せるように）。
+   　　発注だけは、発注アプリの «💾 取り込む» にそのまま貼れる形で «発注データをコピー» する。
 
-   ■ まだ引っ越していないページを GitHub Pages で開いたとき
-   　今までどおり、上に赤い帯を出して Netlify へ案内する（自動では飛ばさない）。
+   ■ それ以外のページを GitHub Pages で開いたとき
+   　上に赤い帯を出して、新しいほう（Xserver）へ案内する（自動では飛ばさない）。
 
-   ■ Netlify で、まだ引っ越していないページ → 何もしない。
+   ■ Netlify で、それ以外のページ → 何もしない。
    ============================================================ */
 (function () {
   'use strict';
@@ -31,7 +36,10 @@
   var XSERVER_HOST = 'kanri.kemuriya-shuri.com';
   /* 串焼き在庫は 2026-11 時点で休止中。データは移していないが、再開するときは
      新しいほう（新しい冷凍在庫の売上を見て減る）を使うので、古いほうは止める。 */
-  var MOVED = { 'reitou.html': 1, 'dashboard.html': 1, 'kushiyaki.html': 1 };
+  var MOVED = { 'reitou.html': 1, 'dashboard.html': 1, 'kushiyaki.html': 1, 'hacchu.html': 1 };
+  /* 端末にデータを持たないページ。古いURLで開いたら、新しいURLへそのまま送る */
+  var JUMP = { 'index.html': 1, 'order.html': 1 };
+  var HACCHU_KEY = 'kemuri_hacchu_v1';   // 発注アプリの保存場所（hacchu.html の LS_KEY と同じ）
 
   var host = (location.hostname || '').toLowerCase();
   var onGithub = host.indexOf('github.io') >= 0;
@@ -45,7 +53,16 @@
   page = page.toLowerCase();
   if (page.indexOf('.') < 0) page += '.html';
   var moved = !!MOVED[page];
-  if (!moved && !onGithub) return;          // Netlify の、まだ使っているページ
+
+  /* シフト希望・オードブルご予約：新しいURLへそのまま送る。
+     シフト（index.html）は、新しいほうの入口（https://kanri.kemuriya-shuri.com/）へ送る。 */
+  if (JUMP[page]) {
+    window.__kemuriMoving = 1;
+    location.replace('https://' + XSERVER_HOST + '/' + (page === 'index.html' ? '' : page)
+      + location.search + location.hash);
+    return;
+  }
+  if (!moved && !onGithub) return;          // Netlify の、それ以外のページ
 
   /* 引っ越したページは、本体が動き出す前（このファイルは <head> で読まれる）に凍らせる。
      ・ブラウザへの保存（書く・消す）を空振りにする。読むのはできる（控えの書き出しに使う）
@@ -77,7 +94,8 @@
     try { if (navigator.sendBeacon) navigator.sendBeacon = function () { return false; }; } catch (e) {}
   }
 
-  var NEW_HOST = moved ? XSERVER_HOST : NETLIFY_HOST;
+  /* 新しいほうはすべて Xserver（Netlify はこのあと止める） */
+  var NEW_HOST = XSERVER_HOST;
   function newUrl(hash) {
     return 'https://' + NEW_HOST + '/' + page + location.search + (hash || '');
   }
@@ -149,8 +167,37 @@
     } catch (e) { msg.textContent = '書き出せませんでした。'; }
   }
 
+  /* 発注：古いほうの発注データを、発注アプリの «💾 取り込む» にそのまま貼れる形にする。
+     読むだけ（保存はしない）。形は hacchu.html の exportText() と同じ。 */
+  function hacchuText() {
+    var raw = null;
+    try { raw = localStorage.getItem(HACCHU_KEY); } catch (e) { return { err: 'この端末の発注データが読めませんでした。' }; }
+    if (raw == null) return { err: 'この端末の古いほうには、発注データがありません。' };
+    var data;
+    try { data = JSON.parse(raw); } catch (e) { return { err: '発注データが壊れていて読めませんでした（データは消していません）。' }; }
+    var d = new Date(), p2 = function (n) { return (n < 10 ? '0' : '') + n; };
+    var saved = d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate());
+    return { text: JSON.stringify({ app: 'kemuri_hacchu', ver: 1, saved: saved, data: data }) };
+  }
+  function copyHacchu(box, msg) {
+    var r = hacchuText();
+    if (r.err) { msg.textContent = r.err; return; }
+    box.value = r.text;
+    box.style.display = 'block';
+    var ok = function () { msg.textContent = 'コピーしました。新しいほうの発注アプリで、右上の💾 → 枠に貼り付け →「取り込む」を押してください。'; };
+    var ng = function () {
+      try { box.focus(); box.select(); if (document.execCommand('copy')) { ok(); return; } } catch (e) {}
+      msg.textContent = '自動でコピーできませんでした。下の枠の中を長押しして、全部選んでコピーしてください。';
+    };
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(r.text).then(ok, ng); return; }
+    } catch (e) {}
+    ng();
+  }
+
   function showCover() {
     if (document.getElementById('kemuri-moved')) return;
+    var isHacchu = page === 'hacchu.html';
     var cover = document.createElement('div');
     cover.id = 'kemuri-moved';
     cover.setAttribute('role', 'dialog');
@@ -172,16 +219,25 @@
       + '<a href="' + link + '" style="display:block;background:#b3261e;color:#fff;text-align:center;'
       + 'text-decoration:none;border-radius:14px;padding:16px;font-size:17px;font-weight:700">新しいほうを開く →</a>'
       + '<div style="margin-top:34px;padding-top:16px;border-top:1px solid #e3d3c3;font-size:13px;color:#7a6656">'
-      + '<p style="margin:0 0 8px">引っ越しのあとに、まちがえてここに入力してしまったときだけ、'
-      + '下のボタンで控えを書き出して、店長に渡してください。ここのデータは消えません。</p>'
-      + '<button type="button" id="kemuri-moved-backup" style="width:100%;padding:12px;border-radius:12px;'
-      + 'border:1px solid #b9a594;background:#fff;color:#5a4636;font-size:14px">控えを書き出す</button>'
+      + (isHacchu
+        ? '<p style="margin:0 0 8px">商品や履歴を、まだ新しいほうに移していないときは、下のボタンでコピーして、'
+          + '新しいほうの発注アプリの <b>💾</b> に貼り付けて「取り込む」を押してください。ここのデータは消えません。</p>'
+          + '<button type="button" id="kemuri-moved-backup" style="width:100%;padding:12px;border-radius:12px;'
+          + 'border:1px solid #b9a594;background:#fff;color:#5a4636;font-size:14px">発注データをコピーする</button>'
+          + '<textarea id="kemuri-moved-text" readonly style="display:none;width:100%;box-sizing:border-box;margin-top:8px;'
+          + 'height:90px;font-size:11px;border:1px solid #d9c7b6;border-radius:10px;padding:8px"></textarea>'
+        : '<p style="margin:0 0 8px">引っ越しのあとに、まちがえてここに入力してしまったときだけ、'
+          + '下のボタンで控えを書き出して、店長に渡してください。ここのデータは消えません。</p>'
+          + '<button type="button" id="kemuri-moved-backup" style="width:100%;padding:12px;border-radius:12px;'
+          + 'border:1px solid #b9a594;background:#fff;color:#5a4636;font-size:14px">控えを書き出す</button>')
       + '<p id="kemuri-moved-msg" style="margin:8px 0 0;min-height:1.5em"></p>'
       + '</div></div>';
     document.body.appendChild(cover);
     document.documentElement.style.overflow = 'hidden';
     document.getElementById('kemuri-moved-backup').addEventListener('click', function () {
-      saveBackup(this, document.getElementById('kemuri-moved-msg'));
+      var msg = document.getElementById('kemuri-moved-msg');
+      if (isHacchu) copyHacchu(document.getElementById('kemuri-moved-text'), msg);
+      else saveBackup(this, msg);
     });
     /* 本体のキー操作（入力欄への打ち込みなど）も届かないようにする */
     try { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); } catch (e) {}
