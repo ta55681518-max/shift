@@ -237,7 +237,8 @@
 <script src="pos-source.js?v=20261012b"></script>
 <!-- 日別売上の読み取り（dailyFromCsv）と保存（daily.importRows）はここにある -->
 <script src="kemuri-data.js?v=20261117n2"></script>
-<!-- 納品書から入荷（テスト版）。画面の関数は本体の中で呼ぶ -->
+<!-- 納品書から入荷（テスト版）。画面の関数は本体の中で呼ぶ。
+     本番のサイトにはこのファイルを置かない（テスト版のあいだ）。無いときは入口のボタンを出さない -->
 <script src="reitou-nouhin.js?v=20261217n1"></script>
 
 <script>
@@ -1403,8 +1404,11 @@ const TABS = [
   ['pos','POS','🧾'], ['set','設定','⚙️']
 ];
 
+/* 納品書の部品（reitou-nouhin.js）が読めているか。本番のサイトには置かないので、無ければ何も出さない */
+function hasNouhin(){ return typeof NH !== 'undefined' && typeof viewNouhin === 'function' && typeof nhOpen === 'function'; }
+
 function go(t){ if(t==='arrive' && TAB!=='arrive') ARR = { mode:'in', qty:{} };
-              if(t!==TAB) NH.open = false;          /* 別のタブへ行ったら納品書の画面は閉じる */
+              if(t!==TAB && hasNouhin()) NH.open = false;   /* 別のタブへ行ったら納品書の画面は閉じる */
               TAB = t; window.scrollTo(0,0); render(); }
 
 function render(){
@@ -1424,7 +1428,7 @@ function render(){
   const v = document.getElementById('view');
   if(TAB==='stock')  v.innerHTML = viewStock();
   if(TAB==='order')  v.innerHTML = viewOrder();
-  if(TAB==='arrive') v.innerHTML = NH.open ? viewNouhin() : viewArrive();
+  if(TAB==='arrive') v.innerHTML = (hasNouhin() && NH.open) ? viewNouhin() : viewArrive();
   if(TAB==='pos')    v.innerHTML = viewPos();
   if(TAB==='set')    v.innerHTML = viewSet();
   if(EDITOR.mode !== 'editor') v.insertAdjacentHTML('afterbegin', editBar());
@@ -1920,7 +1924,7 @@ function viewArrive(){
      +  '<div class="'+(ARR.mode==='in'?'on':'')+'" onclick="arrMode(\'in\')">🚚 入荷（増やす）</div>'
      +  '<div class="'+(ARR.mode==='count'?'on':'')+'" onclick="arrMode(\'count\')">🔢 棚卸（実在庫）</div>'
      + '</div>';
-  if(ARR.mode==='in'){
+  if(ARR.mode==='in' && hasNouhin()){
     h += '<button class="btn btn-dark" style="margin-bottom:14px" onclick="nhOpen()">📷 納品書を撮って入荷'
        + (NOUHIN_TEST ? '<span style="font-size:12px;opacity:.7">（テスト版）</span>' : '') + '</button>';
   }

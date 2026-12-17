@@ -25,13 +25,19 @@ require __DIR__ . '/_common.php';
 const DEFAULT_MODEL = 'gpt-4o-mini';
 const MAX_BODY = 5 * 1024 * 1024;   /* 写真込みで約5MB（画面側で長辺1600pxに縮めるので、ふつうは1MB未満） */
 const MAX_OUT_TOKENS = 4000;
+const QTY_MAX = 9999;              /* 1行の数量の上限（画面側の NH_QTY_MAX と同じ） */
+const YEN_MAX = 100000000;         /* 金額の上限（1億円）。これを超える・マイナスは読み間違いとして 0 にする */
 
 function nh_str($v): string { return is_scalar($v) ? (string)$v : ''; }
 function nh_cut(string $s, int $n): string { return mb_substr($s, 0, $n, 'UTF-8'); }
 function nh_num($v): float {
   $s = preg_replace('/[,円¥\s]/u', '', nh_str($v));
-  return is_numeric($s) ? (float)$s : 0.0;
+  if (!is_numeric($s)) return 0.0;
+  $n = (float)$s;
+  return is_finite($n) ? $n : 0.0;
 }
+/* 0〜上限に入っていなければ null（読み間違いとして扱う） */
+function nh_range(float $n, float $max): ?float { return ($n >= 0 && $n <= $max) ? $n : null; }
 function nh_strip_fence(string $t): string {
   $s = trim($t);
   if (preg_match('/^```[a-zA-Z]*\s*\n?([\s\S]*?)\n?```$/u', $s, $m)) $s = trim($m[1]);
@@ -152,11 +158,15 @@ foreach ((is_array($result['rows'] ?? null) ? $result['rows'] : []) as $r) {
   if (!is_array($r)) continue;
   $name = trim(nh_cut(nh_str($r['name'] ?? ''), 80));
   if ($name === '') continue;
+  $qty = nh_range(nh_num($r['qty'] ?? 0), QTY_MAX);
+  $price = nh_range(nh_num($r['price'] ?? 0), YEN_MAX);
+  $amount = nh_range(nh_num($r['amount'] ?? 0), YEN_MAX);
   $rows[] = [
     'name' => $name,
-    'qty' => nh_num($r['qty'] ?? 0), 'unit' => trim(nh_cut(nh_str($r['unit'] ?? ''), 20)),
-    'price' => nh_num($r['price'] ?? 0), 'amount' => nh_num($r['amount'] ?? 0),
-    'sure' => !(($r['sure'] ?? true) === false),
+    'qty' => $qty ?? 0.0, 'unit' => trim(nh_cut(nh_str($r['unit'] ?? ''), 20)),
+    'price' => $price ?? 0.0, 'amount' => $amount ?? 0.0,
+    /* おかしな数が混じっていたら «不確か» にして、人に見てもらう */
+    'sure' => !(($r['sure'] ?? true) === false) && $qty !== null && $price !== null && $amount !== null,
   ];
   if (count($rows) >= 100) break;
 }
@@ -168,7 +178,9 @@ kemuri_json(200, [
     'supplier' => trim(nh_cut(nh_str($result['supplier'] ?? ''), 60)),
     'date' => preg_match('/^\d{4}-\d{2}-\d{2}$/', $date) ? $date : '',
     'rows' => $rows,
-    'subtotal' => nh_num($result['subtotal'] ?? 0), 'tax' => nh_num($result['tax'] ?? 0), 'total' => nh_num($result['total'] ?? 0),
+    'subtotal' => nh_range(nh_num($result['subtotal'] ?? 0), YEN_MAX) ?? 0.0,
+    'tax' => nh_range(nh_num($result['tax'] ?? 0), YEN_MAX) ?? 0.0,
+    'total' => nh_range(nh_num($result['total'] ?? 0), YEN_MAX) ?? 0.0,
     'note' => nh_cut(trim(nh_str($result['note'] ?? '')), 300),
   ],
   'model' => nh_str($data['model'] ?? '') ?: $model,

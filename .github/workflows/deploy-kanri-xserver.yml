@@ -131,12 +131,11 @@ jobs:
           set -euo pipefail
           # ★ 送るのは、ここに名前を書いたファイルだけ。一覧に無いものは、どんな名前でも送らない。
           #   新しいページや画像を足すときは、ここにも足す（足さないと上がらない）。
-          # 本番とテストの両方に置くもの（25個）
+          # 本番とテストの両方に置くもの（23個）
           PROD_FILES=(
             .htaccess
             api/_common.php
             api/ai.php
-            api/nouhin.php
             api/weather.php
             dashboard.html
             hacchu-icon.png
@@ -154,17 +153,19 @@ jobs:
             reitou-bm.js
             reitou-bookmark.html
             reitou-button.html
-            reitou-nouhin.js
             reitou.html
             site-notice.js
             串在庫管理アプリアイコン.png
           )
-          # テストにだけ置くもの（8個）。本番には送らない
+          # テストにだけ置くもの（10個）。本番には送らない
+          # 納品書の読み取り（api/nouhin.php・reitou-nouhin.js）はテスト版のあいだここ。本番にするときに上へ移す
           TEST_FILES=(
+            api/nouhin.php
             backup-inspect.html
             iphone-check.html
             kemuri-errlog.js
             locks-check.html
+            reitou-nouhin.js
             restore-drill.html
             storage-check.html
             test-env.js
@@ -242,13 +243,15 @@ jobs:
           B="https://${HOST}"
           # 合言葉なしのAIは断られるのが正常（401）。中身は動かさない
           expect 401 "AIの窓口（合言葉なし）" -X POST "$B/api/ai" -H 'Content-Type: application/json' -d '{"task":"ping"}'
-          expect 401 "納品書の窓口（合言葉なし）" -X POST "$B/api/nouhin" -H 'Content-Type: application/json' -d '{}'
           expect 403 "部品のPHP" "$B/api/_common.php"
           expect 403 ".htaccess" "$B/.htaccess"
           expect '403|404' "アップロードの記録" "$B/.ftp-deploy-sync-state.json"
           for f in netlify.toml HANDOFF.md order-gas.gs; do expect 404 "$f" "$B/$f"; done
           if [ "$KIND" = prod ]; then
-            for f in test-env.js kemuri-errlog.js restore-drill.html; do expect 404 "本番に無いはずの $f" "$B/$f"; done
+            for f in test-env.js kemuri-errlog.js restore-drill.html reitou-nouhin.js; do expect 404 "本番に無いはずの $f" "$B/$f"; done
+            expect 404 "本番に無いはずの納品書の窓口" -X POST "$B/api/nouhin" -H 'Content-Type: application/json' -d '{}'
+          else
+            expect 401 "納品書の窓口（合言葉なし）" -X POST "$B/api/nouhin" -H 'Content-Type: application/json' -d '{}'
           fi
           [ "$FAIL" = 0 ]
 
