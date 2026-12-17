@@ -157,12 +157,15 @@ jobs:
             site-notice.js
             串在庫管理アプリアイコン.png
           )
-          # テストにだけ置くもの（8個）。本番には送らない
+          # テストにだけ置くもの（10個）。本番には送らない
+          # 納品書の読み取り（api/nouhin.php・reitou-nouhin.js）はテスト版のあいだここ。本番にするときに上へ移す
           TEST_FILES=(
+            api/nouhin.php
             backup-inspect.html
             iphone-check.html
             kemuri-errlog.js
             locks-check.html
+            reitou-nouhin.js
             restore-drill.html
             storage-check.html
             test-env.js
@@ -245,7 +248,10 @@ jobs:
           expect '403|404' "アップロードの記録" "$B/.ftp-deploy-sync-state.json"
           for f in netlify.toml HANDOFF.md order-gas.gs; do expect 404 "$f" "$B/$f"; done
           if [ "$KIND" = prod ]; then
-            for f in test-env.js kemuri-errlog.js restore-drill.html; do expect 404 "本番に無いはずの $f" "$B/$f"; done
+            for f in test-env.js kemuri-errlog.js restore-drill.html reitou-nouhin.js; do expect 404 "本番に無いはずの $f" "$B/$f"; done
+            expect 404 "本番に無いはずの納品書の窓口" -X POST "$B/api/nouhin" -H 'Content-Type: application/json' -d '{}'
+          else
+            expect 401 "納品書の窓口（合言葉なし）" -X POST "$B/api/nouhin" -H 'Content-Type: application/json' -d '{}'
           fi
           [ "$FAIL" = 0 ]
 
