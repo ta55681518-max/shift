@@ -51,12 +51,14 @@
     'kemuri_zaiko_v1',      /* 串打ち前の在庫 */
     'kemuri_kushiyaki_v1',  /* 串焼き */
     'kemuri_hacchu_v1',     /* 発注 */
-    'kemuri_daynote_v1'     /* 日ごとの印とメモ（売上カレンダー）。2026-11 に追加。無いバックアップもそのまま読める */
+    'kemuri_daynote_v1',    /* 日ごとの印とメモ（売上カレンダー）。2026-11 に追加。無いバックアップもそのまま読める */
+    'kemuri_nouhin_v1'      /* 納品書の記録と、覚えた紐付け（在庫アプリの「納品書を撮って入荷」）。2026-12 に追加。無いバックアップもそのまま読める */
   ];
   var LABEL = {
     kemuri_reitou_v1:'在庫アプリ', kemuri_sales_v1:'売上履歴', kemuri_daily_v1:'日別売上',
     kemuri_costs_v1:'仕入原価',   kemuri_recipes_v1:'レシピ',  kemuri_zaiko_v1:'串打ち前の在庫',
-    kemuri_kushiyaki_v1:'串焼き', kemuri_hacchu_v1:'発注', kemuri_daynote_v1:'日ごとのメモ'
+    kemuri_kushiyaki_v1:'串焼き', kemuri_hacchu_v1:'発注', kemuri_daynote_v1:'日ごとのメモ',
+    kemuri_nouhin_v1:'納品書の記録'
   };
   /* テスト環境（test-envブランチ）だけの設定：
      書き出すバックアップの印を本番と変える。本番の復元処理は印が
@@ -104,6 +106,7 @@
       case 'kemuri_daynote_v1': return n(v.days) + '日ぶん';
       case 'kemuri_costs_v1':   return n(v.items) + '件';
       case 'kemuri_recipes_v1': return n(v.items) + '件';
+      case 'kemuri_nouhin_v1':  return (Array.isArray(v.receipts) ? v.receipts.length : 0) + '枚／紐付け ' + n(v.map) + '件';
       default:                  return 'あり';
     }
   }
@@ -123,6 +126,7 @@
       case 'kemuri_daynote_v1': return { days: n(v.days) };
       case 'kemuri_costs_v1':   return { items: n(v.items) };
       case 'kemuri_recipes_v1': return { items: n(v.items) };
+      case 'kemuri_nouhin_v1':  return { receipts: Array.isArray(v.receipts) ? v.receipts.length : 0, map: n(v.map) };
       default:                  return { keys: n(v) };
     }
   }
@@ -262,6 +266,14 @@
         if (!isObj(o)) return '串打ち前の在庫のデータの形になっていません';
         if (!arrOrNone(o.ingredients)) return '材料の一覧（ingredients）の形が不正です';
         for (var z = 0; z < (o.ingredients || []).length; z++) if (!isObj(o.ingredients[z])) return (z + 1) + '番目の材料の形が不正です';
+        return '';
+      }
+      case 'kemuri_nouhin_v1': {
+        if (!isObj(o)) return '納品書の記録の形になっていません';
+        if (!objOrNone(o.map)) return '覚えた紐付け（map）の形が不正です';
+        for (var mk in (o.map || {})) if (!isObj(o.map[mk])) return '覚えた紐付けの形が不正です';
+        if (!arrOrNone(o.receipts)) return '納品書の記録（receipts）の形が不正です';
+        for (var r1 = 0; r1 < (o.receipts || []).length; r1++) if (!isObj(o.receipts[r1])) return '納品書の記録の' + (r1 + 1) + '番目の形が不正です';
         return '';
       }
       default:
