@@ -341,8 +341,9 @@ function nhFilter(q){
   list.sort((a,b)=> score(a)-score(b) || order.indexOf(a.cat||CAT0)-order.indexOf(b.cat||CAT0));
 
   let h = '<button class="btn '+(x.item===NH_SKIP?'btn-dark':'btn-out')+'" style="text-align:left;margin-bottom:8px" onclick="nhPick(\''+NH_SKIP+'\')">'
-        + '🚫 在庫に入れない（経費のみ）</button>';
-  if(!list.length) h += '<div class="muted" style="padding:10px 2px">見つかりません。在庫に無い商品は、設定タブで先に追加してください。</div>';
+        + '🚫 在庫に入れない（経費のみ）</button>'
+        + '<button class="btn btn-out" style="text-align:left;margin-bottom:8px" onclick="nhNewOpen()">＋ 在庫に新しく足す</button>';
+  if(!list.length) h += '<div class="muted" style="padding:10px 2px">見つかりません。在庫に無い商品なら、上の「＋ 在庫に新しく足す」で、この場で足せます。</div>';
   list.slice(0, 120).forEach(it=>{
     const on = it.id === x.item, isSug = sug && it.id === sug.id;
     h += '<button class="btn '+(on?'btn-primary':'btn-out')+'" style="text-align:left;margin-bottom:8px;padding:13px 14px" onclick="nhPick('+it.id+')">'
@@ -360,6 +361,50 @@ function nhPick(id){
   /* 同じ納品書に同じ名前の行があれば、まとめて揃える */
   NH.rows.forEach(y=>{ if(y !== x && y.item == null && norm(y.name) === norm(x.name)){ y.item = id; y.how = 'hand'; y.ok = true; } });
   closeSheet(); render();
+}
+
+/* ---------- 在庫に無い商品を、この場で新しく足す ----------
+   読み取った結果を消さずに（設定タブへ行かずに）在庫の商品を1つ足し、その行に結び付ける。
+   足し方は設定タブの «商品を追加» と同じ（在庫0・発注ライン3から。数は登録のときに入荷として増える） */
+function nhNewOpen(){
+  const x = NH.rows[NH.pick]; if(!x) return;
+  NH.newCat = NH.newCat || (DB.last && DB.last.cat) || CAT0;
+  const name = String(x.name||'').replace(/\s+/g,' ').trim().slice(0, 40);
+  openSheet('<h3>在庫に新しく足す</h3><div class="sh-sub">納品書：'+esc(x.name)+'</div>'
+    + '<div class="muted gap">在庫での呼び名にしてOK（短くてわかりやすい名前がおすすめ）</div>'
+    + '<input class="txt" id="nh-new-name" maxlength="40" value="'+esc(name)+'" placeholder="商品名">'
+    + '<div class="muted gap">分類</div><div class="chips" id="nh-new-cats">'+nhNewCats()+'</div>'
+    + '<div class="muted gap">単位</div>'
+    + '<input class="txt" id="nh-new-unit" maxlength="10" value="'+esc(String(x.unit||'').trim().slice(0,10) || '個')+'" placeholder="個・袋・kg など">'
+    + (NH.sup ? '<div class="muted gap">仕入先：'+esc(NH.sup)+'</div>' : '')
+    + '<button class="btn btn-primary gap" onclick="nhNewSave()">在庫に足して、この行に結び付ける</button>'
+    + '<button class="btn btn-gray gap" onclick="nhPickOpen(NH.pick)">‹ 選ぶ画面にもどる</button>');
+}
+function nhNewCats(){
+  return CATS.map(c=>'<button class="'+(c.k===NH.newCat?'on':'')+'" onclick="nhNewCat(\''+c.k+'\')">'+c.ic+' '+esc(c.name)+'</button>').join('');
+}
+function nhNewCat(k){
+  if(!CATS.some(c=>c.k===k)) return;
+  NH.newCat = k;
+  const el = document.getElementById('nh-new-cats'); if(el) el.innerHTML = nhNewCats();
+}
+function nhNewSave(){
+  const x = NH.rows[NH.pick]; if(!x) return;
+  const name = String((document.getElementById('nh-new-name')||{}).value||'').replace(/\s+/g,' ').trim().slice(0, 40);
+  const unit = String((document.getElementById('nh-new-unit')||{}).value||'').trim().slice(0, 10) || '個';
+  if(!name){ toast('商品名を入れてください'); return; }
+  /* 同じ名前の在庫がもうあれば、新しく作らずにそれを選ぶ（二重に作らない） */
+  const same = DB.items.find(it=>norm(it.name) === norm(name));
+  if(same){ toast('「'+same.name+'」はもう在庫にあるので、それを選びました'); nhPick(same.id); return; }
+  const catK = CATS.some(c=>c.k===NH.newCat) ? NH.newCat : CAT0;
+  const id = DB.seq++;
+  const sup = String(NH.sup||'').trim().slice(0, 60);
+  DB.items.push({ id, name, stock:0, min:3, per:1, cost:0, cat:catK, sup, unit });
+  if(autoDefault(catK)) DB.map[norm(name)] = { item:id, label:name };   /* 設定タブで足したときと同じ */
+  addSup(sup);
+  if(!save()) return;      /* 保存できなければ save() が元に戻して理由を出す。シートはそのまま */
+  toast('「'+name+'」を在庫に足しました');
+  nhPick(id);
 }
 
 /* ---------- 撮影 → 読み取り ---------- */
