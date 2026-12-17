@@ -89,6 +89,7 @@ function viewNouhin(){
 
   if(!nhPass()){
     h += '<div class="card gap"><h2>合言葉</h2>'
+       + (NH.err ? '<div class="warn gap">'+esc(NH.err)+'</div>' : '')   /* 合言葉が違って消したときに、理由が見えるように */
        + '<div class="muted">ダッシュボードのAIで使っている合言葉を入れてください（この端末に保存）。</div>'
        + '<input class="txt gap" id="nh-pass" type="password" placeholder="合言葉">'
        + '<button class="btn btn-dark gap" onclick="nhSetPass(document.getElementById(\'nh-pass\').value)">合言葉を保存</button></div>';
