@@ -1,0 +1,176 @@
+<?php
+/* ============================================================
+   串焼KEMURI屋 納品書の読み取り（サーバー側・Xserver版）  /api/nouhin
+   ------------------------------------------------------------
+   ブラウザから納品書の写真（JPEG、縮小ずみ）を受け取り、
+   OpenAI に渡して «仕入先・日付・商品の行» をJSONで返す。
+   （試作 netlify/functions/nouhin.js は Claude 用。こちらは今の OpenAI のキーを使う）
+
+   【なぜこうするか】
+   ・OpenAI のキーは公開フォルダの外（kemuri-private/config.php）にしか無い
+   ・合言葉（kemuri_pass）はダッシュボードのAIと同じもの
+   ・指示文はサーバー側で固定。ブラウザから自由な文章は送れない
+   ・在庫の商品名の一覧は «ヒント» として渡すだけ。どの在庫に結ぶかは画面で人が決める
+   ・このPHPは何も保存しない（写真もサーバーに残さない）
+
+   【設定】kemuriya-shuri.com/kemuri-private/config.php（/api/ai と共通）
+     openai_api_key … 必須
+     kemuri_pass    … 必須
+     nouhin_model   … 任意。納品書の読み取りだけモデルを変えたいとき（例 'gpt-4o'）
+                      無ければ openai_model、それも無ければ gpt-4o-mini
+   ============================================================ */
+declare(strict_types=1);
+require __DIR__ . '/_common.php';
+
+const DEFAULT_MODEL = 'gpt-4o-mini';
+const MAX_BODY = 5 * 1024 * 1024;   /* 写真込みで約5MB（画面側で長辺1600pxに縮めるので、ふつうは1MB未満） */
+const MAX_OUT_TOKENS = 4000;
+
+function nh_str($v): string { return is_scalar($v) ? (string)$v : ''; }
+function nh_cut(string $s, int $n): string { return mb_substr($s, 0, $n, 'UTF-8'); }
+function nh_num($v): float {
+  $s = preg_replace('/[,円¥\s]/u', '', nh_str($v));
+  return is_numeric($s) ? (float)$s : 0.0;
+}
+function nh_strip_fence(string $t): string {
+  $s = trim($t);
+  if (preg_match('/^```[a-zA-Z]*\s*\n?([\s\S]*?)\n?```$/u', $s, $m)) $s = trim($m[1]);
+  if ($s === '' || $s[0] !== '{') {
+    $i = strpos($s, '{'); $j = strrpos($s, '}');
+    if ($i !== false && $j !== false && $j > $i) $s = substr($s, $i, $j - $i + 1);
+  }
+  return $s;
+}
+
+function nh_prompt(array $known): string {
+  $lines = [
+    'あなたは沖縄の串焼き居酒屋「串焼KEMURI屋」の仕入れを手伝うアシスタントです。',
+    '写真は仕入先からの納品書（または請求書・レシート）です。書かれている内容を読み取ってください。',
+    '出力は必ず次のJSONだけ（説明文は付けない）：',
+    '{"supplier":"仕入先名","date":"YYYY-MM-DD","rows":[{"name":"商品名","qty":数値,"unit":"単位","price":数値,"amount":数値,"sure":true/false}],',
+    ' "subtotal":数値,"tax":数値,"total":数値,"note":"気づいたこと"}',
+    '・name … 納品書に書かれている商品名をそのまま（略さない・言い換えない）',
+    '・qty … 数量。読めなければ 0',
+    '・unit … 本 / 袋 / kg / ケース / 個 など。書かれていなければ ""',
+    '・price … 単価（円）。書かれていなければ 0',
+    '・amount … その行の金額（円）。書かれていなければ 0',
+    '・sure … 数字までハッキリ読めれば true、かすれ・推測が入れば false',
+    '・合計・小計・消費税・値引き・送料の行は rows に入れず、subtotal / tax / total に入れる（無ければ 0）',
+    '・date … 納品日。年が無ければ今年（' . date('Y') . '年）として補う。読めなければ ""',
+    '・数字は与えられた写真からだけ読む。勝手に作らない',
+    '・写真が納品書でない、または読めないときは rows を空配列にして、note に理由を書く',
+  ];
+  if ($known) $lines[] = '・参考：お店の在庫の商品名は次のとおり。商品名は納品書の表記のまま書くこと（在庫名に書き換えない）：' . implode('、', $known);
+  return implode("\n", $lines);
+}
+
+/* ---------- 本体 ---------- */
+$method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+if ($method === 'OPTIONS') { http_response_code(204); exit; }
+if ($method !== 'POST') kemuri_json(405, ['error' => 'POSTで呼んでください']);
+
+$cfg = kemuri_config();
+$key = trim(nh_str($cfg['openai_api_key'] ?? ''));
+$pass = trim(nh_str($cfg['kemuri_pass'] ?? ''));
+$SETUP = 'Xserverのファイルマネージャで kemuriya-shuri.com/kemuri-private/config.php を確認してください。';
+if ($pass === '') kemuri_json(500, ['error' => 'サーバーに合言葉（kemuri_pass）が設定されていません。' . $SETUP, 'setup' => true]);
+if ($key === '')  kemuri_json(500, ['error' => 'サーバーにOpenAIのキー（openai_api_key）が設定されていません。' . $SETUP, 'setup' => true]);
+
+$given = trim(nh_str($_SERVER['HTTP_X_KEMURI_PASS'] ?? ''));
+if (!hash_equals($pass, $given)) kemuri_json(401, ['error' => '合言葉が違います。ダッシュボードの設定で入れた合言葉を確認してください', 'auth' => true]);
+
+$raw = file_get_contents('php://input') ?: '';
+if (strlen($raw) > MAX_BODY) kemuri_json(413, ['error' => '写真が大きすぎます。もう一度撮り直してください']);
+if (kemuri_rate_limited('nouhin', 10, 60)) kemuri_json(429, ['error' => '短い時間に呼びすぎです。1分ほど待ってからもう一度お願いします']);
+
+$req = json_decode($raw === '' ? '{}' : $raw, true);
+if (!is_array($req)) kemuri_json(400, ['error' => '送られた内容を読み取れませんでした']);
+
+$img = nh_str($req['image'] ?? '');
+if (!preg_match('#^data:image/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$#', $img, $m)
+    || base64_decode($m[2], true) === false) {
+  kemuri_json(400, ['error' => '写真の形式が読めませんでした（JPEG/PNGで撮ってください）']);
+}
+$known = [];
+foreach ((is_array($req['items'] ?? null) ? $req['items'] : []) as $s) {
+  $s = trim(nh_cut(nh_str($s), 40));
+  if ($s !== '') $known[] = $s;
+  if (count($known) >= 300) break;
+}
+
+$model = trim(nh_str($cfg['nouhin_model'] ?? '')) ?: (trim(nh_str($cfg['openai_model'] ?? '')) ?: DEFAULT_MODEL);
+$body = [
+  'model' => $model,
+  'max_tokens' => MAX_OUT_TOKENS,
+  'temperature' => 0,
+  'response_format' => ['type' => 'json_object'],
+  'messages' => [
+    ['role' => 'system', 'content' => nh_prompt($known)],
+    ['role' => 'user', 'content' => [
+      ['type' => 'text', 'text' => 'この納品書を読み取って、指定のJSONで返してください。'],
+      ['type' => 'image_url', 'image_url' => ['url' => $img, 'detail' => 'high']],
+    ]],
+  ],
+];
+
+$ch = curl_init('https://api.openai.com/v1/chat/completions');
+curl_setopt_array($ch, [
+  CURLOPT_POST => true, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 90, CURLOPT_CONNECTTIMEOUT => 10,
+  CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'Authorization: Bearer ' . $key],
+  CURLOPT_POSTFIELDS => json_encode($body, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+]);
+$text = curl_exec($ch);
+$status = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+curl_close($ch);
+if ($text === false) kemuri_json(502, ['error' => 'OpenAIに繋がりませんでした。少し待ってもう一度お試しください']);
+
+if ($status < 200 || $status >= 300) {
+  $j = json_decode($text, true);
+  $detail = is_array($j) ? nh_str($j['error']['message'] ?? '') : nh_cut($text, 200);
+  $msg = $status === 401 ? 'OpenAIのキーが正しくないようです。config.php の openai_api_key を確認してください'
+    : ($status === 429 && preg_match('/quota|billing|insufficient/i', $detail) ? 'OpenAIの残高が足りません。platform.openai.com でクレジットを追加してください'
+    : ($status === 429 ? 'OpenAIが混み合っています。少し待ってもう一度お試しください'
+    : ($status === 404 || preg_match('/model/i', $detail) ? 'モデル「' . $model . '」が使えませんでした。config.php の nouhin_model で別のモデルを指定できます'
+    : 'OpenAIからエラーが返りました')));
+  kemuri_json(502, ['error' => $msg, 'status' => $status, 'detail' => nh_cut($detail, 300), 'model' => $model]);
+}
+
+$data = json_decode($text, true);
+if (!is_array($data)) kemuri_json(502, ['error' => 'OpenAIの返事を読み取れませんでした']);
+$choice = $data['choices'][0] ?? [];
+$finish = nh_str($choice['finish_reason'] ?? '');
+$content = $choice['message']['content'] ?? null;
+if (!is_string($content) || $content === '') kemuri_json(502, ['error' => 'AIから中身が返りませんでした（' . ($finish ?: '理由不明') . '）']);
+if ($finish === 'length') kemuri_json(502, ['error' => '行が多すぎて、AIの返事が途中で切れました。納品書を半分ずつ撮ってお試しください',
+  'raw' => mb_substr($content, -200, null, 'UTF-8')]);
+
+$result = json_decode(nh_strip_fence($content), true);
+if (!is_array($result)) kemuri_json(502, ['error' => 'AIの返事が期待した形ではありませんでした', 'raw' => nh_cut($content, 400)]);
+
+$rows = [];
+foreach ((is_array($result['rows'] ?? null) ? $result['rows'] : []) as $r) {
+  if (!is_array($r)) continue;
+  $name = trim(nh_cut(nh_str($r['name'] ?? ''), 80));
+  if ($name === '') continue;
+  $rows[] = [
+    'name' => $name,
+    'qty' => nh_num($r['qty'] ?? 0), 'unit' => trim(nh_cut(nh_str($r['unit'] ?? ''), 20)),
+    'price' => nh_num($r['price'] ?? 0), 'amount' => nh_num($r['amount'] ?? 0),
+    'sure' => !(($r['sure'] ?? true) === false),
+  ];
+  if (count($rows) >= 100) break;
+}
+$date = nh_str($result['date'] ?? '');
+$u = $data['usage'] ?? [];
+kemuri_json(200, [
+  'ok' => true,
+  'result' => [
+    'supplier' => trim(nh_cut(nh_str($result['supplier'] ?? ''), 60)),
+    'date' => preg_match('/^\d{4}-\d{2}-\d{2}$/', $date) ? $date : '',
+    'rows' => $rows,
+    'subtotal' => nh_num($result['subtotal'] ?? 0), 'tax' => nh_num($result['tax'] ?? 0), 'total' => nh_num($result['total'] ?? 0),
+    'note' => nh_cut(trim(nh_str($result['note'] ?? '')), 300),
+  ],
+  'model' => nh_str($data['model'] ?? '') ?: $model,
+  'usage' => ['in' => (int)($u['prompt_tokens'] ?? 0), 'out' => (int)($u['completion_tokens'] ?? 0)],
+]);

@@ -131,11 +131,12 @@ jobs:
           set -euo pipefail
           # ★ 送るのは、ここに名前を書いたファイルだけ。一覧に無いものは、どんな名前でも送らない。
           #   新しいページや画像を足すときは、ここにも足す（足さないと上がらない）。
-          # 本番とテストの両方に置くもの（23個）
+          # 本番とテストの両方に置くもの（25個）
           PROD_FILES=(
             .htaccess
             api/_common.php
             api/ai.php
+            api/nouhin.php
             api/weather.php
             dashboard.html
             hacchu-icon.png
@@ -153,6 +154,7 @@ jobs:
             reitou-bm.js
             reitou-bookmark.html
             reitou-button.html
+            reitou-nouhin.js
             reitou.html
             site-notice.js
             串在庫管理アプリアイコン.png
@@ -240,6 +242,7 @@ jobs:
           B="https://${HOST}"
           # 合言葉なしのAIは断られるのが正常（401）。中身は動かさない
           expect 401 "AIの窓口（合言葉なし）" -X POST "$B/api/ai" -H 'Content-Type: application/json' -d '{"task":"ping"}'
+          expect 401 "納品書の窓口（合言葉なし）" -X POST "$B/api/nouhin" -H 'Content-Type: application/json' -d '{}'
           expect 403 "部品のPHP" "$B/api/_common.php"
           expect 403 ".htaccess" "$B/.htaccess"
           expect '403|404' "アップロードの記録" "$B/.ftp-deploy-sync-state.json"
