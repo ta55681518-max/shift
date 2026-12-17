@@ -16,13 +16,13 @@
    【設定】kemuriya-shuri.com/kemuri-private/config.php（/api/ai と共通）
      openai_api_key … 必須
      kemuri_pass    … 必須
-     nouhin_model   … 任意。納品書の読み取りだけモデルを変えたいとき（例 'gpt-4o'）
-                      無ければ openai_model、それも無ければ gpt-4o-mini
+     nouhin_model   … 任意。納品書の読み取りのモデルを変えたいとき。無ければ gpt-4o
+                      （/api/ai の openai_model は見ない。gpt-4o-mini では読み取りの精度が足りなかったため・2026-12-17）
    ============================================================ */
 declare(strict_types=1);
 require __DIR__ . '/_common.php';
 
-const DEFAULT_MODEL = 'gpt-4o-mini';
+const DEFAULT_MODEL = 'gpt-4o';   /* 画像の文字の読み取りが mini より確か。1枚 2〜3円ほど */
 const MAX_BODY = 5 * 1024 * 1024;   /* 写真込みで約5MB（画面側で長辺1600pxに縮めるので、ふつうは1MB未満） */
 const MAX_OUT_TOKENS = 4000;
 const QTY_MAX = 9999;              /* 1行の数量の上限（画面側の NH_QTY_MAX と同じ） */
@@ -104,7 +104,7 @@ foreach ((is_array($req['items'] ?? null) ? $req['items'] : []) as $s) {
   if (count($known) >= 300) break;
 }
 
-$model = trim(nh_str($cfg['nouhin_model'] ?? '')) ?: (trim(nh_str($cfg['openai_model'] ?? '')) ?: DEFAULT_MODEL);
+$model = trim(nh_str($cfg['nouhin_model'] ?? '')) ?: DEFAULT_MODEL;
 $body = [
   'model' => $model,
   'max_tokens' => MAX_OUT_TOKENS,
