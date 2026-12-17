@@ -72,7 +72,7 @@ function nhLoad(){
     return { map: d.map || {}, receipts: Array.isArray(d.receipts) ? d.receipts : [] };
   }catch(e){ return { map:{}, receipts:[] }; }
 }
-function nhSave(d){ try{ localStorage.setItem(NH_KEY, JSON.stringify(d)); }catch(e){ toast('保存できんかった…'); } }
+function nhSave(d){ try{ localStorage.setItem(NH_KEY, JSON.stringify(d)); return true; }catch(e){ toast('保存できんかった…'); return false; } }
 
 function nhKey(sup, name){ return norm(sup) + '\u0001' + norm(name); }
 
@@ -447,6 +447,7 @@ function nhShrink(file){
 
 /* ---------- 登録 ---------- */
 function nhCommit(){
+  if(NH.step === 'done') return;               /* 登録ボタンの2度押しで、在庫を二重に足さない（レビュー32） */
   if(NH.rows.some(x=>x.item == null || nhNeedsOk(x) || nhNeedsCheck(x) || !String(x.name||'').trim())) return;
   if(nhTotalNg() && !NH.totalOk) return;      /* 合計が合わないのを、人が見比べるまで登録しない */
   /* 登録の直前にもう一度、数を確かめる。1行でもおかしければ何も保存しない */
@@ -467,17 +468,20 @@ function nhCommit(){
   });
   const r = NH.res || {};
   const sum = lines.reduce((s,l)=>s+(Number(l.amount)||0), 0);
-  store.receipts.unshift({ id: Date.now(), at, sup:NH.sup, date:NH.date, total: r.total || sum, tax: r.tax || 0, lines, test: NOUHIN_TEST });
-  if(store.receipts.length > 200) store.receipts.length = 200;
-  nhSave(store);
 
+  /* 先に在庫を増やして保存する。保存できなかったとき（別のタブで変更された・見るだけの画面・容量不足など）は
+     save() が理由を出して画面を保存ずみの中身に戻すので、ここで止める。納品書の記録・紐付けも残さない（レビュー32） */
   if(!NOUHIN_TEST){
     lines.forEach(l=>{ const it = l.add > 0 ? item(l.item) : null;
       if(it){ move(it, it.stock + l.add, '入荷（納品書）'); fillPending(it.id, l.add); } });
-    save();
+    if(!save()) return;
   }
+  store.receipts.unshift({ id: Date.now(), at, sup:NH.sup, date:NH.date, total: r.total || sum, tax: r.tax || 0, lines, test: NOUHIN_TEST });
+  if(store.receipts.length > 200) store.receipts.length = 200;
+  const kept = nhSave(store);
   NH.done = lines; NH.step = 'done'; render(); window.scrollTo(0,0);
-  toast(NOUHIN_TEST ? '記録しました（テスト）' : '入荷を登録しました');
+  toast(NOUHIN_TEST ? '記録しました（テスト）'
+        : kept ? '入荷を登録しました' : '在庫は増やしました（納品書の記録だけ残せませんでした）');
 }
 
 function nhDoneView(){
