@@ -48,7 +48,9 @@ function nhCalcNg(x){
   return Math.abs(q * p - a) > Math.max(1, a * 0.01);
 }
 /* 人が見て確かめる必要がある行（在庫に入れない行は、数が在庫に関わらないので見ない） */
-function nhRowDoubt(x){ return x.item !== NH_SKIP && (!x.sure || nhCalcNg(x)); }
+/* 数量・単価・金額のどれかが 0（書かれていない・読めなかった）だと計算で確かめられないので、人に見てもらう（レビュー28） */
+function nhZero(x){ return !((Number(x.qty)||0) > 0 && (Number(x.price)||0) > 0 && (Number(x.amount)||0) > 0); }
+function nhRowDoubt(x){ return x.item !== NH_SKIP && (!x.sure || nhCalcNg(x) || nhZero(x)); }
 function nhNeedsCheck(x){ return nhRowDoubt(x) && !x.checked; }
 function nhSum(){ return NH.rows.reduce((s,x)=>s + (Number(x.amount)||0), 0); }
 /* 合わなければ «比べた相手の金額»、合えば（または比べる相手が無ければ）0 */
@@ -76,7 +78,8 @@ function nhKey(sup, name){ return norm(sup) + '\u0001' + norm(name); }
 /* 覚えている紐付けを探す。同じ仕入先が最優先、無ければ名前だけ一致 */
 function nhRemembered(store, sup, name){
   const k = nhKey(sup, name);
-  if(store.map[k]) return { m: store.map[k], how:'mem' };
+  /* 名前を直した行の «AIが読んだ名前» で覚えたもの（fromSrc）は、別の商品の読み間違いにも当たりうるので確認が要る（レビュー28） */
+  if(store.map[k]) return { m: store.map[k], how: store.map[k].fromSrc ? 'mem2' : 'mem' };
   const tail = '\u0001' + norm(name);
   const ks = Object.keys(store.map).filter(x=>x.slice(-tail.length) === tail);
   if(ks.length) return { m: store.map[ks[0]], how:'mem2' };
@@ -222,6 +225,7 @@ function nhRowCard(x, i){
     + '<div class="muted">'+nhQ(x.qty)+esc(x.unit||'')
     +   (x.price ? '　@'+nhYen(x.price) : '') + (x.amount?'　'+nhYen(x.amount):'')+'</div>'
     + (calcNg ? '<div style="font-size:13px;color:#c07d00;font-weight:700;margin-top:4px">⚠️ 数量×単価（'+nhYen((Number(x.qty)||0)*(Number(x.price)||0))+'）が金額と合いません</div>' : '')
+    + (x.item !== NH_SKIP && nhZero(x) ? '<div style="font-size:13px;color:#c07d00;font-weight:700;margin-top:4px">⚠️ 数量・単価・金額に 0 があります（読めなかったのかも）</div>' : '')
     + (doubt && x.item !== NH_SKIP
         ? (x.checked
             ? '<div style="font-size:12px;color:#0a7a44;font-weight:700;margin-top:4px">✓ 数字は見比べて確認済み</div>'
@@ -297,17 +301,18 @@ function nhEdit(i, key, v){
     x[key] = n;
   }
   x.edited = true; x.sure = true; x.checked = false;   /* 人が直した → AIの «不確か» は外し、合わなければもう一度確かめてもらう */
+  NH.totalOk = false;                                   /* 行が変わったら、合計の «合わないまま進める» も取り消す（レビュー28） */
   render();
 }
 function nhDelRow(i){
   const x = NH.rows[i]; if(!x) return;
   if(!confirm('「'+(x.name || '名前なし')+'」の行を消しますか？（在庫には入れません）')) return;
-  NH.rows.splice(i, 1); render();
+  NH.rows.splice(i, 1); NH.totalOk = false; render();
 }
 function nhAddRow(){
   NH.rows.push({ name:'', src:'', qty:0, unit:'', price:0, amount:0, sure:true, item:null, mult:1, how:'', ok:false,
                  checked:false, edited:true, editing:true });
-  render();
+  NH.totalOk = false; render();
 }
 
 /* ---------- 在庫の商品を選ぶシート ---------- */
@@ -442,7 +447,7 @@ function nhCommit(){
        （次も同じように読み間違えたとき、自動で当たるように） */
     const m = { item:x.item, mult:Number(x.mult)||1, label:x.name, sup:NH.sup, at };
     store.map[nhKey(NH.sup, x.name)] = m;
-    if(x.src && norm(x.src) !== norm(x.name)) store.map[nhKey(NH.sup, x.src)] = Object.assign({}, m, { label: x.src + ' → ' + x.name });
+    if(x.src && norm(x.src) !== norm(x.name)) store.map[nhKey(NH.sup, x.src)] = Object.assign({}, m, { label: x.src + ' → ' + x.name, fromSrc: true });
     return { name:x.name, src:x.src || '', qty:x.qty, unit:x.unit, price:x.price, amount:x.amount, edited: !!x.edited,
              item:x.item, itemName: it ? it.name : '', mult:Number(x.mult)||1,
              add: it ? q1(x.qty * (Number(x.mult)||1)) : 0 };
@@ -479,20 +484,24 @@ function nhDoneView(){
 }
 
 /* ---------- 覚えた紐付けの一覧（間違えて覚えたら消せるように） ---------- */
+let NH_MEMKEYS = [];   /* 一覧に出した順のキー。✕ボタンは «何番目か» だけを持つ（名前に ' があっても壊れないように。レビュー28） */
 function nhMemList(){
   const store = nhLoad(), ks = Object.keys(store.map);
+  NH_MEMKEYS = [];
   if(!ks.length) return '';
   let h = '<details class="card gap"><summary style="font-weight:700;cursor:pointer">覚えた紐付け（'+ks.length+'件）</summary>'
         + '<div class="muted gap">間違って覚えたものは✕で消せます。次の読み取りで選び直してください。</div>';
-  ks.sort((a,b)=>a.localeCompare(b,'ja')).forEach(k=>{
+  ks.sort((a,b)=>a.localeCompare(b,'ja')).forEach((k, n)=>{
+    NH_MEMKEYS.push(k);
     const m = store.map[k], it = m.item !== NH_SKIP ? item(m.item) : null;
     h += '<div class="orow"><div class="ob"><b>'+esc(m.label||'')+'</b>'
        + '<small class="muted">'+esc(m.sup||'仕入先なし')+' → '
        + (m.item === NH_SKIP ? '在庫に入れない' : it ? esc(it.name)+(Number(m.mult)!==1?'（×'+nhQ(m.mult)+'）':'') : '（消えた商品）')
-       + '</small></div><button class="btn btn-danger btn-sm" onclick="nhForget(decodeURIComponent(\''+encodeURIComponent(k)+'\'))">✕</button></div>';
+       + '</small></div><button class="btn btn-danger btn-sm" onclick="nhForgetAt('+n+')">✕</button></div>';
   });
   return h + '</details>';
 }
+function nhForgetAt(n){ const k = NH_MEMKEYS[n]; if(typeof k === 'string') nhForget(k); }
 function nhForget(k){
   const store = nhLoad(); delete store.map[k]; nhSave(store); render(); toast('紐付けを消しました');
 }
