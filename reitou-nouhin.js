@@ -36,6 +36,30 @@ const NH_NEED_OK = { sug:1, mem2:1 };
 function nhNeedsOk(x){ return x.item != null && !!NH_NEED_OK[x.how] && !x.ok; }
 function nhQtyOk(v){ const n = Number(v); return isFinite(n) && n >= 0 && n <= NH_QTY_MAX; }
 function nhMultOk(v){ const n = Number(v); return isFinite(n) && n > 0 && n <= NH_MULT_MAX; }
+const NH_YEN_MAX = 100000000;   /* 単価・金額の上限（1億円。サーバーの YEN_MAX と同じ） */
+function nhYenOk(v){ const n = Number(v); return isFinite(n) && n >= 0 && n <= NH_YEN_MAX; }
+
+/* ---------- 計算の見張り（AIの読み間違いに人が気づけるように） ----------
+   ・行：数量 × 単価 が 金額 と合わない（1円か1%より大きくずれる）
+   ・全体：行の金額の合計が、商品代金計（無ければ 合計−税、または合計）と合わない */
+function nhCalcNg(x){
+  const q = Number(x.qty) || 0, p = Number(x.price) || 0, a = Number(x.amount) || 0;
+  if(!(q > 0 && p > 0 && a > 0)) return false;          /* どれかが書かれていなければ確かめようがない */
+  return Math.abs(q * p - a) > Math.max(1, a * 0.01);
+}
+/* 人が見て確かめる必要がある行（在庫に入れない行は、数が在庫に関わらないので見ない） */
+/* 数量・単価・金額のどれかが 0（書かれていない・読めなかった）だと計算で確かめられないので、人に見てもらう（レビュー28） */
+function nhZero(x){ return !((Number(x.qty)||0) > 0 && (Number(x.price)||0) > 0 && (Number(x.amount)||0) > 0); }
+function nhRowDoubt(x){ return x.item !== NH_SKIP && (!x.sure || nhCalcNg(x) || nhZero(x)); }
+function nhNeedsCheck(x){ return nhRowDoubt(x) && !x.checked; }
+function nhSum(){ return NH.rows.reduce((s,x)=>s + (Number(x.amount)||0), 0); }
+/* 合わなければ «比べた相手の金額»、合えば（または比べる相手が無ければ）0 */
+function nhTotalNg(){
+  const r = NH.res || {}, sum = nhSum();
+  const refs = [Number(r.subtotal)||0, (Number(r.total)||0) - (Number(r.tax)||0), Number(r.total)||0].filter(v=>v > 0);
+  if(!refs.length) return 0;
+  return refs.some(v=>Math.abs(v - sum) <= 1) ? 0 : refs[0];
+}
 
 /* ---------- 保存 ----------
    map      … { 紐付けキー: { item:itemId | '__skip__', mult, label, sup, at } }
@@ -54,7 +78,8 @@ function nhKey(sup, name){ return norm(sup) + '\u0001' + norm(name); }
 /* 覚えている紐付けを探す。同じ仕入先が最優先、無ければ名前だけ一致 */
 function nhRemembered(store, sup, name){
   const k = nhKey(sup, name);
-  if(store.map[k]) return { m: store.map[k], how:'mem' };
+  /* 名前を直した行の «AIが読んだ名前» で覚えたもの（fromSrc）は、別の商品の読み間違いにも当たりうるので確認が要る（レビュー28） */
+  if(store.map[k]) return { m: store.map[k], how: store.map[k].fromSrc ? 'mem2' : 'mem' };
   const tail = '\u0001' + norm(name);
   const ks = Object.keys(store.map).filter(x=>x.slice(-tail.length) === tail);
   if(ks.length) return { m: store.map[ks[0]], how:'mem2' };
@@ -76,9 +101,9 @@ function nhGuess(store, sup, name){
 }
 
 /* ---------- 画面の状態 ---------- */
-let NH = { open:false, step:'shot', err:'', raw:'', res:null, rows:[], sup:'', date:'', pick:-1, q:'' };
+let NH = { open:false, step:'shot', err:'', raw:'', res:null, rows:[], sup:'', date:'', pick:-1, q:'', totalOk:false };
 
-function nhOpen(){ NH = { open:true, step:'shot', err:'', raw:'', res:null, rows:[], sup:'', date:'', pick:-1, q:'' }; render(); window.scrollTo(0,0); }
+function nhOpen(){ NH = { open:true, step:'shot', err:'', raw:'', res:null, rows:[], sup:'', date:'', pick:-1, q:'', totalOk:false }; render(); window.scrollTo(0,0); }
 function nhClose(){ NH.open = false; render(); window.scrollTo(0,0); }
 function nhPass(){ try{ return localStorage.getItem(NH_PASS_KEY) || ''; }catch(e){ return ''; } }
 function nhSetPass(v){
@@ -129,16 +154,36 @@ function viewNouhin(){
      + (r.note ? '<div class="muted">メモ：'+esc(r.note)+'</div>' : '')
      + '</div>';
 
+  /* 行の合計と、納品書の商品代金計の突き合わせ */
+  const sum = nhSum(), ref = nhTotalNg();
+  if(ref){
+    h += '<div class="warn gap"><b>⚠️ 合計が合いません。</b>読み取った行の金額を足すと <b>'+nhYen(sum)+'</b>、'
+       + '納品書の商品代金は <b>'+nhYen(ref)+'</b>（差 '+nhYen(Math.abs(ref - sum))+'）。'
+       + '読み落とした行や、読み間違えた金額がないか、納品書と見比べてください。'
+       + '<br>各行の「✏️ 直す」で直せます。行が足りなければ、いちばん下の「＋ 行を足す」で足してください。'
+       + (NH.totalOk
+          ? '<div style="margin-top:8px;font-weight:700">✓ 合わないまま進めることにしました</div>'
+          : '<button class="btn btn-out btn-sm gap" style="width:auto;padding:6px 14px" onclick="NH.totalOk=true;render()">見比べた。合わないまま進める</button>')
+       + '</div>';
+  }else if(NH.rows.length){
+    h += '<div class="ok-box gap">✓ 行の金額の合計 '+nhYen(sum)+' が、納品書の金額と合っています</div>';
+  }
+
   const unpicked = NH.rows.filter(x=>x.item == null).length;
   const unchecked = NH.rows.filter(nhNeedsOk).length;
-  const undecided = unpicked + unchecked;
+  const doubt = NH.rows.filter(nhNeedsCheck).length;
+  const noname = NH.rows.filter(x=>!String(x.name||'').trim()).length;
+  const undecided = unpicked + unchecked + doubt + noname + (ref && !NH.totalOk ? 1 : 0);
   h += '<div class="muted" style="margin:4px 2px 10px">'
      + '行ごとに «どの在庫か» をタップして選んでください。選んだ組み合わせは次から自動で入ります。'
      + (unpicked ? '<br><b style="color:#d92d20">未選択 '+unpicked+'行</b>' : '')
-     + (unchecked ? '<br><b style="color:#c07d00">「これでOK」待ち '+unchecked+'行</b>（候補や、別の仕入先で覚えたものは、見てから押してください）' : '') + '</div>';
+     + (unchecked ? '<br><b style="color:#c07d00">「これでOK」待ち '+unchecked+'行</b>（候補や、別の仕入先で覚えたものは、見てから押してください）' : '')
+     + (doubt ? '<br><b style="color:#c07d00">数字の確認待ち '+doubt+'行</b>（⚠️の行は、納品書と見比べて「✏️ 直す」か「数字は合ってる」を押してください）' : '')
+     + (noname ? '<br><b style="color:#d92d20">商品名が空の行 '+noname+'行</b>' : '') + '</div>';
 
   NH.rows.forEach((x,i)=>{ h += nhRowCard(x,i); });
 
+  h += '<button class="btn btn-out gap" onclick="nhAddRow()">＋ 行を足す（読み落とした商品）</button>';
   h += '<button class="btn btn-primary gap" '+(undecided?'disabled':'')+' onclick="nhCommit()">'
      + (undecided ? 'すべての行を選んで確認すると登録できます' : (NOUHIN_TEST ? '登録する（テスト：在庫は動きません）' : '入荷を登録する'))
      + '</button>'
@@ -168,10 +213,25 @@ function nhRowCard(x, i){
   else if(it)                 sel = '📦 '+esc(it.name);
   else                        sel = '<span style="color:#d92d20">在庫の商品を選ぶ</span>';
   const add = it ? nhQ((Number(x.qty)||0) * (Number(x.mult)||1)) : '';
-  return '<div class="card" style="'+(x.item==null?'border-color:#ffc9bf;background:#fffaf9':'')+'">'
-    + '<div style="font-size:16px;font-weight:700;line-height:1.35;word-break:break-word">'+esc(x.name)
-    +   (x.sure ? '' : ' <span style="font-size:12px;color:#c07d00">⚠️読み取り不確か</span>') + '</div>'
-    + '<div class="muted">'+nhQ(x.qty)+esc(x.unit||'')+(x.amount?'　'+nhYen(x.amount):'')+'</div>'
+  const calcNg = nhCalcNg(x), doubt = nhRowDoubt(x);
+  return '<div class="card" style="'+(x.item==null || nhNeedsCheck(x) ?'border-color:#ffc9bf;background:#fffaf9':'')+'">'
+    + '<div style="display:flex;gap:8px;align-items:flex-start">'
+    +   '<div style="flex:1;font-size:16px;font-weight:700;line-height:1.35;word-break:break-word">'
+    +     (String(x.name||'').trim() ? esc(x.name) : '<span style="color:#d92d20">（商品名が空です）</span>')
+    +     (x.sure ? '' : ' <span style="font-size:12px;color:#c07d00">⚠️読み取り不確か</span>')
+    +     (x.edited ? ' <span style="font-size:12px;color:#3a4d8f">✏️直した</span>' : '') + '</div>'
+    +   '<button class="btn btn-out btn-sm" style="width:auto;padding:5px 10px;flex:none" onclick="nhEditToggle('+i+')">'+(x.editing?'閉じる':'✏️ 直す')+'</button>'
+    + '</div>'
+    + '<div class="muted">'+nhQ(x.qty)+esc(x.unit||'')
+    +   (x.price ? '　@'+nhYen(x.price) : '') + (x.amount?'　'+nhYen(x.amount):'')+'</div>'
+    + (calcNg ? '<div style="font-size:13px;color:#c07d00;font-weight:700;margin-top:4px">⚠️ 数量×単価（'+nhYen((Number(x.qty)||0)*(Number(x.price)||0))+'）が金額と合いません</div>' : '')
+    + (x.item !== NH_SKIP && nhZero(x) ? '<div style="font-size:13px;color:#c07d00;font-weight:700;margin-top:4px">⚠️ 数量・単価・金額に 0 があります（読めなかったのかも）</div>' : '')
+    + (doubt && x.item !== NH_SKIP
+        ? (x.checked
+            ? '<div style="font-size:12px;color:#0a7a44;font-weight:700;margin-top:4px">✓ 数字は見比べて確認済み</div>'
+            : '<button class="btn btn-out btn-sm gap" style="width:auto;padding:6px 14px" onclick="nhCheck('+i+')">納品書と見比べた。数字は合ってる</button>')
+        : '')
+    + (x.editing ? nhEditBox(x, i) : '')
     + '<button class="btn btn-out gap" style="text-align:left;font-size:16px;padding:13px 14px" onclick="nhPickOpen('+i+')">'
     +   sel + '<span style="float:right;color:#bbb">▾</span></button>'
     + (how && x.item != null ? '<div style="margin-top:6px;display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span style="font-size:12px;font-weight:700;border-radius:999px;padding:3px 9px;color:'+how[1]+';background:'+how[2]+'">'+how[0]+(x.ok&&NH_NEED_OK[x.how]?' ✓':'')+'</span>'
@@ -201,6 +261,59 @@ function nhMult(i, v){
 }
 /* 候補・別の仕入先で覚えた紐付けを、人が見て «これでOK» とする */
 function nhOk(i){ const x = NH.rows[i]; if(!x || x.item == null) return; x.ok = true; render(); }
+/* ⚠️の行の数字を、人が納品書と見比べて «合ってる» とする */
+function nhCheck(i){ const x = NH.rows[i]; if(!x) return; x.checked = true; render(); }
+
+/* ---------- 行をその場で直す・消す・足す ---------- */
+function nhEditToggle(i){ const x = NH.rows[i]; if(!x) return; x.editing = !x.editing; render(); }
+function nhEditBox(x, i){
+  const f = (lab, key, val, mode, w) =>
+    '<label style="display:block;font-size:12px;color:#888;margin-top:8px">'+lab+'</label>'
+    + '<input class="txt" style="padding:9px'+(w?';width:'+w:'')+'" '+(mode?'inputmode="'+mode+'" ':'')
+    + 'value="'+esc(val)+'" onchange="nhEdit('+i+',\''+key+'\',this.value)">';
+  return '<div style="margin-top:10px;padding:10px;border-radius:12px;background:#f6f7fb">'
+    + f('商品名（納品書のとおりに）', 'name', x.name || '', '', '')
+    + '<div style="display:flex;gap:8px;flex-wrap:wrap">'
+    +   '<div style="flex:1;min-width:90px">'+f('数量', 'qty', nhQ(x.qty), 'decimal', '')+'</div>'
+    +   '<div style="flex:1;min-width:70px">'+f('単位', 'unit', x.unit || '', '', '')+'</div>'
+    + '</div>'
+    + '<div style="display:flex;gap:8px;flex-wrap:wrap">'
+    +   '<div style="flex:1;min-width:90px">'+f('単価（円）', 'price', nhQ(x.price), 'decimal', '')+'</div>'
+    +   '<div style="flex:1;min-width:90px">'+f('金額（円）', 'amount', nhQ(x.amount), 'decimal', '')+'</div>'
+    + '</div>'
+    + (x.src && x.src !== x.name ? '<div class="muted" style="font-size:12px;margin-top:6px">AIが読んだ名前：'+esc(x.src)+'</div>' : '')
+    + '<button class="btn btn-danger btn-sm gap" style="width:auto;padding:6px 14px" onclick="nhDelRow('+i+')">この行を消す</button>'
+    + '</div>';
+}
+function nhEdit(i, key, v){
+  const x = NH.rows[i]; if(!x) return;
+  if(key === 'name' || key === 'unit'){
+    const s = String(v == null ? '' : v).trim().slice(0, key === 'name' ? 80 : 20);
+    if(x[key] === s) return;
+    x[key] = s;
+    if(key === 'name' && x.how !== 'hand'){       /* 名前を直したら、手で選んでいない紐付けは当て直す */
+      const g = nhGuess(nhLoad(), NH.sup, s); x.item = g.item; x.mult = nhMultOk(g.mult) ? g.mult : 1; x.how = g.how; x.ok = false;
+    }
+  }else{
+    const n = String(v == null ? '' : v).trim() === '' ? 0 : num(v);
+    const okv = key === 'qty' ? nhQtyOk(n) : nhYenOk(n);
+    if(!okv){ toast(key === 'qty' ? '数量は 0〜'+NH_QTY_MAX+' の数で入れてください' : '金額は 0〜1億円 の数で入れてください'); render(); return; }
+    x[key] = n;
+  }
+  x.edited = true; x.sure = true; x.checked = false;   /* 人が直した → AIの «不確か» は外し、合わなければもう一度確かめてもらう */
+  NH.totalOk = false;                                   /* 行が変わったら、合計の «合わないまま進める» も取り消す（レビュー28） */
+  render();
+}
+function nhDelRow(i){
+  const x = NH.rows[i]; if(!x) return;
+  if(!confirm('「'+(x.name || '名前なし')+'」の行を消しますか？（在庫には入れません）')) return;
+  NH.rows.splice(i, 1); NH.totalOk = false; render();
+}
+function nhAddRow(){
+  NH.rows.push({ name:'', src:'', qty:0, unit:'', price:0, amount:0, sure:true, item:null, mult:1, how:'', ok:false,
+                 checked:false, edited:true, editing:true });
+  NH.totalOk = false; render();
+}
 
 /* ---------- 在庫の商品を選ぶシート ---------- */
 function nhPickOpen(i){
@@ -290,9 +403,13 @@ function nhSetResult(r){
     const g = nhGuess(store, NH.sup, x.name);
     const qOk = nhQtyOk(x.qty);           /* おかしな数量（マイナス・大きすぎ）は 0 にして «不確か» にする */
     if(!nhMultOk(g.mult)) g.mult = 1;
-    return { name:x.name, qty: qOk ? (Number(x.qty)||0) : 0, unit:x.unit||'', price:Number(x.price)||0,
-             amount:Number(x.amount)||0, sure: x.sure !== false && qOk, item:g.item, mult:g.mult, how:g.how, ok:false };
+    const pOk = nhYenOk(x.price), aOk = nhYenOk(x.amount);
+    return { name:x.name, src:x.name, qty: qOk ? (Number(x.qty)||0) : 0, unit:x.unit||'',
+             price: pOk ? (Number(x.price)||0) : 0, amount: aOk ? (Number(x.amount)||0) : 0,
+             sure: x.sure !== false && qOk && pOk && aOk, item:g.item, mult:g.mult, how:g.how, ok:false,
+             checked:false, edited:false, editing:false };
   });
+  NH.totalOk = false;
   if(!NH.rows.length){ NH.step = 'shot'; NH.err = '商品の行が読み取れませんでした。もう少し近づいて撮り直してください'; render(); return; }
   NH.step = 'match'; render(); window.scrollTo(0,0);
 }
@@ -317,16 +434,21 @@ function nhShrink(file){
 
 /* ---------- 登録 ---------- */
 function nhCommit(){
-  if(NH.rows.some(x=>x.item == null || nhNeedsOk(x))) return;
+  if(NH.rows.some(x=>x.item == null || nhNeedsOk(x) || nhNeedsCheck(x) || !String(x.name||'').trim())) return;
+  if(nhTotalNg() && !NH.totalOk) return;      /* 合計が合わないのを、人が見比べるまで登録しない */
   /* 登録の直前にもう一度、数を確かめる。1行でもおかしければ何も保存しない */
-  const bad = NH.rows.find(x=>x.item !== NH_SKIP && (!nhQtyOk(x.qty) || !nhMultOk(x.mult) || !isFinite(Number(x.qty) * Number(x.mult))));
+  const bad = NH.rows.find(x=>(x.item !== NH_SKIP && (!nhQtyOk(x.qty) || !nhMultOk(x.mult) || !isFinite(Number(x.qty) * Number(x.mult))))
+                              || !nhYenOk(x.price) || !nhYenOk(x.amount));
   if(bad){ toast('「'+bad.name+'」の数か倍率がおかしいので、登録しませんでした'); render(); return; }
   const store = nhLoad(), at = nowISO();
   const lines = NH.rows.map(x=>{
     const it = x.item !== NH_SKIP ? item(x.item) : null;
-    /* 紐付けを覚える（仕入先＋納品書の商品名） */
-    store.map[nhKey(NH.sup, x.name)] = { item:x.item, mult:Number(x.mult)||1, label:x.name, sup:NH.sup, at };
-    return { name:x.name, qty:x.qty, unit:x.unit, amount:x.amount,
+    /* 紐付けを覚える（仕入先＋納品書の商品名）。名前を手で直した行は、AIが読んだ名前でも覚える
+       （次も同じように読み間違えたとき、自動で当たるように） */
+    const m = { item:x.item, mult:Number(x.mult)||1, label:x.name, sup:NH.sup, at };
+    store.map[nhKey(NH.sup, x.name)] = m;
+    if(x.src && norm(x.src) !== norm(x.name)) store.map[nhKey(NH.sup, x.src)] = Object.assign({}, m, { label: x.src + ' → ' + x.name, fromSrc: true });
+    return { name:x.name, src:x.src || '', qty:x.qty, unit:x.unit, price:x.price, amount:x.amount, edited: !!x.edited,
              item:x.item, itemName: it ? it.name : '', mult:Number(x.mult)||1,
              add: it ? q1(x.qty * (Number(x.mult)||1)) : 0 };
   });
@@ -362,20 +484,24 @@ function nhDoneView(){
 }
 
 /* ---------- 覚えた紐付けの一覧（間違えて覚えたら消せるように） ---------- */
+let NH_MEMKEYS = [];   /* 一覧に出した順のキー。✕ボタンは «何番目か» だけを持つ（名前に ' があっても壊れないように。レビュー28） */
 function nhMemList(){
   const store = nhLoad(), ks = Object.keys(store.map);
+  NH_MEMKEYS = [];
   if(!ks.length) return '';
   let h = '<details class="card gap"><summary style="font-weight:700;cursor:pointer">覚えた紐付け（'+ks.length+'件）</summary>'
         + '<div class="muted gap">間違って覚えたものは✕で消せます。次の読み取りで選び直してください。</div>';
-  ks.sort((a,b)=>a.localeCompare(b,'ja')).forEach(k=>{
+  ks.sort((a,b)=>a.localeCompare(b,'ja')).forEach((k, n)=>{
+    NH_MEMKEYS.push(k);
     const m = store.map[k], it = m.item !== NH_SKIP ? item(m.item) : null;
     h += '<div class="orow"><div class="ob"><b>'+esc(m.label||'')+'</b>'
        + '<small class="muted">'+esc(m.sup||'仕入先なし')+' → '
        + (m.item === NH_SKIP ? '在庫に入れない' : it ? esc(it.name)+(Number(m.mult)!==1?'（×'+nhQ(m.mult)+'）':'') : '（消えた商品）')
-       + '</small></div><button class="btn btn-danger btn-sm" onclick="nhForget(decodeURIComponent(\''+encodeURIComponent(k)+'\'))">✕</button></div>';
+       + '</small></div><button class="btn btn-danger btn-sm" onclick="nhForgetAt('+n+')">✕</button></div>';
   });
   return h + '</details>';
 }
+function nhForgetAt(n){ const k = NH_MEMKEYS[n]; if(typeof k === 'string') nhForget(k); }
 function nhForget(k){
   const store = nhLoad(); delete store.map[k]; nhSave(store); render(); toast('紐付けを消しました');
 }
