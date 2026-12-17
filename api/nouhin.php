@@ -19,14 +19,15 @@
      anthropic_api_key … Claude を使うときに必要（console.anthropic.com で作るキー）。これがあれば Claude を使う
      openai_api_key    … anthropic_api_key が無いときに使う（/api/ai と共通）
      nouhin_provider   … 任意。'openai' と書くと、Claude のキーがあっても OpenAI を使う（戻したいとき用）
-     nouhin_model      … 任意。モデルを変えたいとき。無ければ Claude は claude-opus-5-5、OpenAI は gpt-4o
+     nouhin_model      … 任意。モデルを変えたいとき。無ければ Claude は claude-haiku-5-5、OpenAI は gpt-4o
+                         （精度が足りなければ 'claude-sonnet-5-5'（1枚3〜4円）に上げられる）
                          （/api/ai の openai_model は見ない。gpt-4o-mini では精度が足りなかったため）
    ============================================================ */
 declare(strict_types=1);
 require __DIR__ . '/_common.php';
 
 const DEFAULT_MODEL_OPENAI = 'gpt-4o';           /* 1枚 2〜3円ほど */
-const DEFAULT_MODEL_CLAUDE = 'claude-opus-5-5';  /* 細かい字の表の読み取りが得意。1枚 10〜20円ほど（考える分も含む） */
+const DEFAULT_MODEL_CLAUDE = 'claude-haiku-5-5'; /* いちばん安い Claude。1枚 0.3円ほど（Opus は1枚10〜15円で高すぎたため・2026-12-17） */
 const MAX_BODY = 5 * 1024 * 1024;   /* 写真込みで約5MB（画面側で長辺2200pxに縮めるので、ふつうは2MB未満） */
 const MAX_OUT_TOKENS = 4000;        /* OpenAI 用 */
 const MAX_OUT_TOKENS_CLAUDE = 16000; /* Claude は «考える» 分もこの中に入るので多めに */
@@ -90,17 +91,20 @@ function nh_call_claude(string $key, string $model, string $prompt, string $mime
     'thinking' => ['type' => 'adaptive'],
     /* 読み間違いを減らすのが目的なので、ていねいに見てもらう（high）。形は nh_schema() に固定 */
     'output_config' => ['effort' => 'high', 'format' => ['type' => 'json_schema', 'schema' => nh_schema()]],
-    /* 万一AIの安全確認で断られたときは、サーバー側で別のモデルが代わりに読む */
-    'fallbacks' => 'default',
     'system' => $prompt,
     'messages' => [['role' => 'user', 'content' => [
       ['type' => 'image', 'source' => ['type' => 'base64', 'media_type' => $mime, 'data' => $b64]],
       ['type' => 'text', 'text' => 'この納品書を読み取って、指定のJSONで返してください。'],
     ]]],
   ];
-  [$status, $text] = nh_post('https://api.anthropic.com/v1/messages', [
-    'x-api-key: ' . $key, 'anthropic-version: ' . ANTHROPIC_VERSION, 'anthropic-beta: server-side-fallback-2026-07-01',
-  ], $body, 'Claude');
+  $headers = ['x-api-key: ' . $key, 'anthropic-version: ' . ANTHROPIC_VERSION];
+  /* 万一AIの安全確認で断られたときは、サーバー側で別のモデルが代わりに読む。
+     Haiku にはこの仕組みが無いので、Opus / Sonnet / Fable のときだけ付ける */
+  if (preg_match('/^claude-(opus|sonnet|fable)-/', $model)) {
+    $body['fallbacks'] = 'default';
+    $headers[] = 'anthropic-beta: server-side-fallback-2026-07-01';
+  }
+  [$status, $text] = nh_post('https://api.anthropic.com/v1/messages', $headers, $body, 'Claude');
   if ($status < 200 || $status >= 300) {
     $j = json_decode($text, true);
     $type = is_array($j) ? nh_str($j['error']['type'] ?? '') : '';
@@ -232,7 +236,7 @@ foreach ((is_array($req['items'] ?? null) ? $req['items'] : []) as $s) {
 }
 
 $model = trim(nh_str($cfg['nouhin_model'] ?? '')) ?: ($useClaude ? DEFAULT_MODEL_CLAUDE : DEFAULT_MODEL_OPENAI);
-@set_time_limit(180);   /* Claude は考える分だけ時間がかかる（ふつう20〜60秒） */
+@set_time_limit(180);   /* Claude は考える分だけ時間がかかることがある */
 [$content, $usedModel, $inTok, $outTok] = $useClaude
   ? nh_call_claude($akey, $model, nh_prompt($known), 'image/' . $m[1], $m[2])
   : nh_call_openai($okey, $model, nh_prompt($known), $img);

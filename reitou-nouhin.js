@@ -135,7 +135,7 @@ function viewNouhin(){
     h += '<div class="card gap"><h2>📷 納品書を撮る</h2>'
        + '<div class="muted">明るい所で、紙全体が入るように撮ってください。読み取りに10〜30秒かかります。</div>'
        + (NH.step === 'loading'
-          ? '<button class="btn btn-primary gap" disabled>読み取り中…（1分ほどかかることも）</button>'
+          ? '<button class="btn btn-primary gap" disabled>読み取り中…（30秒ほどかかることも）</button>'
           : '<button class="btn btn-primary gap" onclick="document.getElementById(\'nhfile\').click()">撮影する／写真を選ぶ</button>')
        + '</div>';
     if(NH.err) h += nhErrBox();
@@ -425,7 +425,10 @@ function nhShrink(file){
       c.width = Math.round(im.width * s); c.height = Math.round(im.height * s);
       c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
       URL.revokeObjectURL(url);
-      ok(c.toDataURL('image/jpeg', 0.85));
+      /* 細かい写真で大きくなりすぎたら、画質を少し落として送れる大きさ（サーバーの上限5MBより下）にする（レビュー30） */
+      let d = '';
+      for(const q of [0.85, 0.7, 0.55, 0.4]){ d = c.toDataURL('image/jpeg', q); if(d.length < 4500000) break; }
+      ok(d);
     };
     im.onerror = ()=>{ URL.revokeObjectURL(url); ng(new Error('img')); };
     im.src = url;
