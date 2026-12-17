@@ -1,8 +1,8 @@
 # 串焼KEMURI屋 管理アプリ（Xserver）— netlify.toml と同じ役目
 Options -Indexes
 RewriteEngine On
-# ブラウザからは /api/ai・/api/weather を呼ぶ。中身はサーバー側のPHP
-RewriteRule ^api/(ai|weather)/?$ api/$1.php [L,QSA]
+# ブラウザからは /api/ai・/api/weather・/api/nouhin を呼ぶ。中身はサーバー側のPHP
+RewriteRule ^api/(ai|weather|nouhin)/?$ api/$1.php [L,QSA]
 # 部品ファイルは直接開かせない
 RewriteRule ^api/_common\.php$ - [F,L]
 # 自動アップロードの記録（ファイル名の一覧）は外から読ませない
