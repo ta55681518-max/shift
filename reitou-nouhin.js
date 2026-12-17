@@ -1,7 +1,7 @@
 /* ============================================================
-   串焼KEMURI屋 冷凍在庫 — 納品書から入荷（テスト版）
+   串焼KEMURI屋 冷凍在庫 — 納品書から入荷
    ------------------------------------------------------------
-   流れ：📷 納品書を撮る → /api/nouhin（api/nouhin.php → OpenAI）が行を読む
+   流れ：📷 納品書を撮る → /api/nouhin（api/nouhin.php → Claude）が行を読む
         → 行ごとに «どの在庫商品か» を選ぶ → 登録
 
    【在庫との紐付け】
@@ -18,11 +18,12 @@
      ・保存先は localStorage['kmtest_nouhin_v1'] だけ
      ・本物の在庫（kemuri_reitou_v1）の数は一切動かさない
        （在庫の商品一覧は «選ぶため» に読むだけ）
-   本番にするときは NOUHIN_TEST を false にする。
+   本番にするときは NOUHIN_TEST を false にする（2026-12-17 に false にした）。
+   false のときは kemuri_nouhin_v1 に記録し、登録した行の数だけ在庫を増やす（入荷の履歴にも残る）。
    ============================================================ */
 'use strict';
 
-const NOUHIN_TEST = true;
+const NOUHIN_TEST = false;
 const NH_KEY = NOUHIN_TEST ? 'kmtest_nouhin_v1' : 'kemuri_nouhin_v1';
 const NH_PASS_KEY = 'kemuri_ai_pass';          /* ダッシュボードのAIと同じ合言葉 */
 const NH_SKIP = '__skip__';
