@@ -368,7 +368,7 @@ async function nhOnFile(input){
   NH.step = 'loading'; NH.err = ''; NH.raw = ''; render();
   let img;
   try{ img = await nhShrink(f); }
-  catch(e){ NH.step = 'shot'; NH.err = '写真を読み込めませんでした。別の写真でお試しください'; render(); return; }
+  catch(e){ NH.step = 'shot'; NH.err = e && e.message === 'big' ? '写真が大きすぎて送れませんでした。もう少し離れて撮り直してください' : '写真を読み込めませんでした。別の写真でお試しください'; render(); return; }
 
   let res, j = null;
   try{
@@ -420,14 +420,23 @@ function nhShrink(file){
     const url = URL.createObjectURL(file);
     const im = new Image();
     im.onload = ()=>{
-      const MAX = 2200, s = Math.min(1, MAX / Math.max(im.width, im.height));
-      const c = document.createElement('canvas');
-      c.width = Math.round(im.width * s); c.height = Math.round(im.height * s);
-      c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
-      URL.revokeObjectURL(url);
-      /* 細かい写真で大きくなりすぎたら、画質を少し落として送れる大きさ（サーバーの上限5MBより下）にする（レビュー30） */
+      const LIMIT = 4500000;   /* サーバーの上限5MBより下 */
+      const draw = (max)=>{
+        const s = Math.min(1, max / Math.max(im.width, im.height));
+        const c = document.createElement('canvas');
+        c.width = Math.round(im.width * s); c.height = Math.round(im.height * s);
+        c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+        return c;
+      };
+      /* 細かい写真で大きくなりすぎたら、画質を落とし、それでもだめなら大きさも縮めて送れる大きさにする（レビュー30・31） */
       let d = '';
-      for(const q of [0.85, 0.7, 0.55, 0.4]){ d = c.toDataURL('image/jpeg', q); if(d.length < 4500000) break; }
+      for(const max of [2200, 1800, 1400, 1000]){
+        const c = draw(max);
+        for(const q of [0.85, 0.7, 0.55]){ d = c.toDataURL('image/jpeg', q); if(d.length < LIMIT) break; }
+        if(d.length < LIMIT) break;
+      }
+      URL.revokeObjectURL(url);
+      if(d.length >= LIMIT){ ng(new Error('big')); return; }
       ok(d);
     };
     im.onerror = ()=>{ URL.revokeObjectURL(url); ng(new Error('img')); };
