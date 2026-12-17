@@ -3,28 +3,34 @@
    串焼KEMURI屋 納品書の読み取り（サーバー側・Xserver版）  /api/nouhin
    ------------------------------------------------------------
    ブラウザから納品書の写真（JPEG、縮小ずみ）を受け取り、
-   OpenAI に渡して «仕入先・日付・商品の行» をJSONで返す。
-   （試作 netlify/functions/nouhin.js は Claude 用。こちらは今の OpenAI のキーを使う）
+   AI（Claude か OpenAI）に渡して «仕入先・日付・商品の行» をJSONで返す。
+   config.php に anthropic_api_key があれば Claude、無ければ今までどおり OpenAI を使う。
+   （gpt-4o でも読み間違いが多かったので Claude に切り替える・2026-12-17）
 
    【なぜこうするか】
-   ・OpenAI のキーは公開フォルダの外（kemuri-private/config.php）にしか無い
+   ・AIのキーは公開フォルダの外（kemuri-private/config.php）にしか無い
    ・合言葉（kemuri_pass）はダッシュボードのAIと同じもの
    ・指示文はサーバー側で固定。ブラウザから自由な文章は送れない
    ・在庫の商品名の一覧は «ヒント» として渡すだけ。どの在庫に結ぶかは画面で人が決める
    ・このPHPは何も保存しない（写真もサーバーに残さない）
 
    【設定】kemuriya-shuri.com/kemuri-private/config.php（/api/ai と共通）
-     openai_api_key … 必須
-     kemuri_pass    … 必須
-     nouhin_model   … 任意。納品書の読み取りのモデルを変えたいとき。無ければ gpt-4o
-                      （/api/ai の openai_model は見ない。gpt-4o-mini では読み取りの精度が足りなかったため・2026-12-17）
+     kemuri_pass       … 必須
+     anthropic_api_key … Claude を使うときに必要（console.anthropic.com で作るキー）。これがあれば Claude を使う
+     openai_api_key    … anthropic_api_key が無いときに使う（/api/ai と共通）
+     nouhin_provider   … 任意。'openai' と書くと、Claude のキーがあっても OpenAI を使う（戻したいとき用）
+     nouhin_model      … 任意。モデルを変えたいとき。無ければ Claude は claude-opus-5-5、OpenAI は gpt-4o
+                         （/api/ai の openai_model は見ない。gpt-4o-mini では精度が足りなかったため）
    ============================================================ */
 declare(strict_types=1);
 require __DIR__ . '/_common.php';
 
-const DEFAULT_MODEL = 'gpt-4o';   /* 画像の文字の読み取りが mini より確か。1枚 2〜3円ほど */
-const MAX_BODY = 5 * 1024 * 1024;   /* 写真込みで約5MB（画面側で長辺1600pxに縮めるので、ふつうは1MB未満） */
-const MAX_OUT_TOKENS = 4000;
+const DEFAULT_MODEL_OPENAI = 'gpt-4o';           /* 1枚 2〜3円ほど */
+const DEFAULT_MODEL_CLAUDE = 'claude-opus-5-5';  /* 細かい字の表の読み取りが得意。1枚 10〜20円ほど（考える分も含む） */
+const MAX_BODY = 5 * 1024 * 1024;   /* 写真込みで約5MB（画面側で長辺2200pxに縮めるので、ふつうは2MB未満） */
+const MAX_OUT_TOKENS = 4000;        /* OpenAI 用 */
+const MAX_OUT_TOKENS_CLAUDE = 16000; /* Claude は «考える» 分もこの中に入るので多めに */
+const ANTHROPIC_VERSION = '2026-10-21';
 const QTY_MAX = 9999;              /* 1行の数量の上限（画面側の NH_QTY_MAX と同じ） */
 const YEN_MAX = 100000000;         /* 金額の上限（1億円）。これを超える・マイナスは読み間違いとして 0 にする */
 
@@ -46,6 +52,115 @@ function nh_strip_fence(string $t): string {
     if ($i !== false && $j !== false && $j > $i) $s = substr($s, $i, $j - $i + 1);
   }
   return $s;
+}
+
+/* Claude の «決まった形のJSONで返す» 機能に渡す形。これに合わない返事は来ない */
+function nh_schema(): array {
+  $row = ['type' => 'object', 'additionalProperties' => false,
+    'required' => ['name', 'qty', 'unit', 'price', 'amount', 'sure'],
+    'properties' => ['name' => ['type' => 'string'], 'qty' => ['type' => 'number'], 'unit' => ['type' => 'string'],
+      'price' => ['type' => 'number'], 'amount' => ['type' => 'number'], 'sure' => ['type' => 'boolean']]];
+  return ['type' => 'object', 'additionalProperties' => false,
+    'required' => ['supplier', 'date', 'rows', 'subtotal', 'tax', 'total', 'note'],
+    'properties' => ['supplier' => ['type' => 'string'], 'date' => ['type' => 'string'],
+      'rows' => ['type' => 'array', 'items' => $row],
+      'subtotal' => ['type' => 'number'], 'tax' => ['type' => 'number'], 'total' => ['type' => 'number'],
+      'note' => ['type' => 'string']]];
+}
+
+/* AIに送る。返すのは [返事の文字, 使ったモデル, 入力の量, 出力の量]。だめなときは kemuri_json で終わる */
+function nh_post(string $url, array $headers, array $body, string $who): array {
+  $ch = curl_init($url);
+  curl_setopt_array($ch, [
+    CURLOPT_POST => true, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 150, CURLOPT_CONNECTTIMEOUT => 10,
+    CURLOPT_HTTPHEADER => array_merge(['Content-Type: application/json'], $headers),
+    CURLOPT_POSTFIELDS => json_encode($body, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+  ]);
+  $text = curl_exec($ch);
+  $status = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+  curl_close($ch);
+  if ($text === false) kemuri_json(502, ['error' => $who . 'に繋がりませんでした。少し待ってもう一度お試しください']);
+  return [$status, $text];
+}
+
+function nh_call_claude(string $key, string $model, string $prompt, string $mime, string $b64): array {
+  $body = [
+    'model' => $model,
+    'max_tokens' => MAX_OUT_TOKENS_CLAUDE,
+    'thinking' => ['type' => 'adaptive'],
+    /* 読み間違いを減らすのが目的なので、ていねいに見てもらう（high）。形は nh_schema() に固定 */
+    'output_config' => ['effort' => 'high', 'format' => ['type' => 'json_schema', 'schema' => nh_schema()]],
+    /* 万一AIの安全確認で断られたときは、サーバー側で別のモデルが代わりに読む */
+    'fallbacks' => 'default',
+    'system' => $prompt,
+    'messages' => [['role' => 'user', 'content' => [
+      ['type' => 'image', 'source' => ['type' => 'base64', 'media_type' => $mime, 'data' => $b64]],
+      ['type' => 'text', 'text' => 'この納品書を読み取って、指定のJSONで返してください。'],
+    ]]],
+  ];
+  [$status, $text] = nh_post('https://api.anthropic.com/v1/messages', [
+    'x-api-key: ' . $key, 'anthropic-version: ' . ANTHROPIC_VERSION, 'anthropic-beta: server-side-fallback-2026-07-01',
+  ], $body, 'Claude');
+  if ($status < 200 || $status >= 300) {
+    $j = json_decode($text, true);
+    $type = is_array($j) ? nh_str($j['error']['type'] ?? '') : '';
+    $detail = is_array($j) ? nh_str($j['error']['message'] ?? '') : nh_cut($text, 200);
+    $msg = $status === 401 ? 'Claudeのキーが正しくないようです。config.php の anthropic_api_key を確認してください'
+      : ($status === 402 || $type === 'billing_error' || preg_match('/credit balance/i', $detail) ? 'Claudeの残高が足りません。console.anthropic.com でクレジットを追加してください'
+      : ($status === 429 ? 'Claudeが混み合っているか、使える上限に達しました。少し待ってもう一度お試しください'
+      : ($status === 529 || $status >= 500 ? 'Claudeが混み合っています。少し待ってもう一度お試しください'
+      : ($status === 404 ? 'モデル「' . $model . '」が使えませんでした。config.php の nouhin_model で別のモデルを指定できます'
+      : 'Claudeからエラーが返りました'))));
+    kemuri_json(502, ['error' => $msg, 'status' => $status, 'detail' => nh_cut($detail, 300), 'model' => $model]);
+  }
+  $data = json_decode($text, true);
+  if (!is_array($data)) kemuri_json(502, ['error' => 'Claudeの返事を読み取れませんでした']);
+  $stop = nh_str($data['stop_reason'] ?? '');
+  if ($stop === 'refusal') kemuri_json(502, ['error' => 'Claudeがこの写真の読み取りを断りました。撮り直してお試しください']);
+  if ($stop === 'max_tokens') kemuri_json(502, ['error' => '行が多すぎて、AIの返事が途中で切れました。納品書を半分ずつ撮ってお試しください']);
+  $out = '';
+  foreach ((is_array($data['content'] ?? null) ? $data['content'] : []) as $b) {
+    if (is_array($b) && ($b['type'] ?? '') === 'text') $out .= nh_str($b['text'] ?? '');   /* 考えた中身（thinking）は使わない */
+  }
+  if ($out === '') kemuri_json(502, ['error' => 'AIから中身が返りませんでした（' . ($stop ?: '理由不明') . '）']);
+  $u = $data['usage'] ?? [];
+  return [$out, nh_str($data['model'] ?? '') ?: $model, (int)($u['input_tokens'] ?? 0), (int)($u['output_tokens'] ?? 0)];
+}
+
+function nh_call_openai(string $key, string $model, string $prompt, string $img): array {
+  $body = [
+    'model' => $model,
+    'max_tokens' => MAX_OUT_TOKENS,
+    'temperature' => 0,
+    'response_format' => ['type' => 'json_object'],
+    'messages' => [
+      ['role' => 'system', 'content' => $prompt],
+      ['role' => 'user', 'content' => [
+        ['type' => 'text', 'text' => 'この納品書を読み取って、指定のJSONで返してください。'],
+        ['type' => 'image_url', 'image_url' => ['url' => $img, 'detail' => 'high']],
+      ]],
+    ],
+  ];
+  [$status, $text] = nh_post('https://api.openai.com/v1/chat/completions', ['Authorization: Bearer ' . $key], $body, 'OpenAI');
+  if ($status < 200 || $status >= 300) {
+    $j = json_decode($text, true);
+    $detail = is_array($j) ? nh_str($j['error']['message'] ?? '') : nh_cut($text, 200);
+    $msg = $status === 401 ? 'OpenAIのキーが正しくないようです。config.php の openai_api_key を確認してください'
+      : ($status === 429 && preg_match('/quota|billing|insufficient/i', $detail) ? 'OpenAIの残高が足りません。platform.openai.com でクレジットを追加してください'
+      : ($status === 429 ? 'OpenAIが混み合っています。少し待ってもう一度お試しください'
+      : ($status === 404 || preg_match('/model/i', $detail) ? 'モデル「' . $model . '」が使えませんでした。config.php の nouhin_model で別のモデルを指定できます'
+      : 'OpenAIからエラーが返りました')));
+    kemuri_json(502, ['error' => $msg, 'status' => $status, 'detail' => nh_cut($detail, 300), 'model' => $model]);
+  }
+  $data = json_decode($text, true);
+  if (!is_array($data)) kemuri_json(502, ['error' => 'OpenAIの返事を読み取れませんでした']);
+  $choice = $data['choices'][0] ?? [];
+  $finish = nh_str($choice['finish_reason'] ?? '');
+  $content = $choice['message']['content'] ?? null;
+  if (!is_string($content) || $content === '') kemuri_json(502, ['error' => 'AIから中身が返りませんでした（' . ($finish ?: '理由不明') . '）']);
+  if ($finish === 'length') kemuri_json(502, ['error' => '行が多すぎて、AIの返事が途中で切れました。納品書を半分ずつ撮ってお試しください']);
+  $u = $data['usage'] ?? [];
+  return [$content, nh_str($data['model'] ?? '') ?: $model, (int)($u['prompt_tokens'] ?? 0), (int)($u['completion_tokens'] ?? 0)];
 }
 
 function nh_prompt(array $known): string {
@@ -86,11 +201,13 @@ if ($method === 'OPTIONS') { http_response_code(204); exit; }
 if ($method !== 'POST') kemuri_json(405, ['error' => 'POSTで呼んでください']);
 
 $cfg = kemuri_config();
-$key = trim(nh_str($cfg['openai_api_key'] ?? ''));
+$akey = trim(nh_str($cfg['anthropic_api_key'] ?? ''));
+$okey = trim(nh_str($cfg['openai_api_key'] ?? ''));
+$useClaude = $akey !== '' && strtolower(trim(nh_str($cfg['nouhin_provider'] ?? ''))) !== 'openai';
 $pass = trim(nh_str($cfg['kemuri_pass'] ?? ''));
 $SETUP = 'Xserverのファイルマネージャで kemuriya-shuri.com/kemuri-private/config.php を確認してください。';
 if ($pass === '') kemuri_json(500, ['error' => 'サーバーに合言葉（kemuri_pass）が設定されていません。' . $SETUP, 'setup' => true]);
-if ($key === '')  kemuri_json(500, ['error' => 'サーバーにOpenAIのキー（openai_api_key）が設定されていません。' . $SETUP, 'setup' => true]);
+if (!$useClaude && $okey === '') kemuri_json(500, ['error' => 'サーバーにAIのキー（anthropic_api_key か openai_api_key）が設定されていません。' . $SETUP, 'setup' => true]);
 
 $given = trim(nh_str($_SERVER['HTTP_X_KEMURI_PASS'] ?? ''));
 if (!hash_equals($pass, $given)) kemuri_json(401, ['error' => '合言葉が違います。ダッシュボードの設定で入れた合言葉を確認してください', 'auth' => true]);
@@ -114,51 +231,11 @@ foreach ((is_array($req['items'] ?? null) ? $req['items'] : []) as $s) {
   if (count($known) >= 300) break;
 }
 
-$model = trim(nh_str($cfg['nouhin_model'] ?? '')) ?: DEFAULT_MODEL;
-$body = [
-  'model' => $model,
-  'max_tokens' => MAX_OUT_TOKENS,
-  'temperature' => 0,
-  'response_format' => ['type' => 'json_object'],
-  'messages' => [
-    ['role' => 'system', 'content' => nh_prompt($known)],
-    ['role' => 'user', 'content' => [
-      ['type' => 'text', 'text' => 'この納品書を読み取って、指定のJSONで返してください。'],
-      ['type' => 'image_url', 'image_url' => ['url' => $img, 'detail' => 'high']],
-    ]],
-  ],
-];
-
-$ch = curl_init('https://api.openai.com/v1/chat/completions');
-curl_setopt_array($ch, [
-  CURLOPT_POST => true, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 90, CURLOPT_CONNECTTIMEOUT => 10,
-  CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'Authorization: Bearer ' . $key],
-  CURLOPT_POSTFIELDS => json_encode($body, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-]);
-$text = curl_exec($ch);
-$status = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
-curl_close($ch);
-if ($text === false) kemuri_json(502, ['error' => 'OpenAIに繋がりませんでした。少し待ってもう一度お試しください']);
-
-if ($status < 200 || $status >= 300) {
-  $j = json_decode($text, true);
-  $detail = is_array($j) ? nh_str($j['error']['message'] ?? '') : nh_cut($text, 200);
-  $msg = $status === 401 ? 'OpenAIのキーが正しくないようです。config.php の openai_api_key を確認してください'
-    : ($status === 429 && preg_match('/quota|billing|insufficient/i', $detail) ? 'OpenAIの残高が足りません。platform.openai.com でクレジットを追加してください'
-    : ($status === 429 ? 'OpenAIが混み合っています。少し待ってもう一度お試しください'
-    : ($status === 404 || preg_match('/model/i', $detail) ? 'モデル「' . $model . '」が使えませんでした。config.php の nouhin_model で別のモデルを指定できます'
-    : 'OpenAIからエラーが返りました')));
-  kemuri_json(502, ['error' => $msg, 'status' => $status, 'detail' => nh_cut($detail, 300), 'model' => $model]);
-}
-
-$data = json_decode($text, true);
-if (!is_array($data)) kemuri_json(502, ['error' => 'OpenAIの返事を読み取れませんでした']);
-$choice = $data['choices'][0] ?? [];
-$finish = nh_str($choice['finish_reason'] ?? '');
-$content = $choice['message']['content'] ?? null;
-if (!is_string($content) || $content === '') kemuri_json(502, ['error' => 'AIから中身が返りませんでした（' . ($finish ?: '理由不明') . '）']);
-if ($finish === 'length') kemuri_json(502, ['error' => '行が多すぎて、AIの返事が途中で切れました。納品書を半分ずつ撮ってお試しください',
-  'raw' => mb_substr($content, -200, null, 'UTF-8')]);
+$model = trim(nh_str($cfg['nouhin_model'] ?? '')) ?: ($useClaude ? DEFAULT_MODEL_CLAUDE : DEFAULT_MODEL_OPENAI);
+@set_time_limit(180);   /* Claude は考える分だけ時間がかかる（ふつう20〜60秒） */
+[$content, $usedModel, $inTok, $outTok] = $useClaude
+  ? nh_call_claude($akey, $model, nh_prompt($known), 'image/' . $m[1], $m[2])
+  : nh_call_openai($okey, $model, nh_prompt($known), $img);
 
 $result = json_decode(nh_strip_fence($content), true);
 if (!is_array($result)) kemuri_json(502, ['error' => 'AIの返事が期待した形ではありませんでした', 'raw' => nh_cut($content, 400)]);
@@ -181,7 +258,6 @@ foreach ((is_array($result['rows'] ?? null) ? $result['rows'] : []) as $r) {
   if (count($rows) >= 100) break;
 }
 $date = nh_str($result['date'] ?? '');
-$u = $data['usage'] ?? [];
 kemuri_json(200, [
   'ok' => true,
   'result' => [
@@ -193,6 +269,6 @@ kemuri_json(200, [
     'total' => nh_range(nh_num($result['total'] ?? 0), YEN_MAX) ?? 0.0,
     'note' => nh_cut(trim(nh_str($result['note'] ?? '')), 300),
   ],
-  'model' => nh_str($data['model'] ?? '') ?: $model,
-  'usage' => ['in' => (int)($u['prompt_tokens'] ?? 0), 'out' => (int)($u['completion_tokens'] ?? 0)],
+  'model' => $usedModel,
+  'usage' => ['in' => $inTok, 'out' => $outTok],
 ]);

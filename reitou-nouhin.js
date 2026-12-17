@@ -135,7 +135,7 @@ function viewNouhin(){
     h += '<div class="card gap"><h2>📷 納品書を撮る</h2>'
        + '<div class="muted">明るい所で、紙全体が入るように撮ってください。読み取りに10〜30秒かかります。</div>'
        + (NH.step === 'loading'
-          ? '<button class="btn btn-primary gap" disabled>読み取り中…</button>'
+          ? '<button class="btn btn-primary gap" disabled>読み取り中…（1分ほどかかることも）</button>'
           : '<button class="btn btn-primary gap" onclick="document.getElementById(\'nhfile\').click()">撮影する／写真を選ぶ</button>')
        + '</div>';
     if(NH.err) h += nhErrBox();
@@ -414,13 +414,13 @@ function nhSetResult(r){
   NH.step = 'match'; render(); window.scrollTo(0,0);
 }
 
-/* 長辺1600pxのJPEGに縮める（送る量を減らし、読み取りにも十分な大きさ） */
+/* 長辺2200pxのJPEGに縮める（Claude はこのくらいまで縮めずに読めるので、細かい字がつぶれにくい） */
 function nhShrink(file){
   return new Promise((ok, ng)=>{
     const url = URL.createObjectURL(file);
     const im = new Image();
     im.onload = ()=>{
-      const MAX = 1600, s = Math.min(1, MAX / Math.max(im.width, im.height));
+      const MAX = 2200, s = Math.min(1, MAX / Math.max(im.width, im.height));
       const c = document.createElement('canvas');
       c.width = Math.round(im.width * s); c.height = Math.round(im.height * s);
       c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
