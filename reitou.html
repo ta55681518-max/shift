@@ -238,7 +238,7 @@
 <!-- 日別売上の読み取り（dailyFromCsv）と保存（daily.importRows）はここにある -->
 <script src="kemuri-data.js?v=20261117n2"></script>
 <!-- 納品書から入荷。画面の関数は本体の中で呼ぶ。このファイルが無いときは入口のボタンを出さない -->
-<script src="reitou-nouhin.js?v=20261224p1"></script>
+<script src="reitou-nouhin.js?v=20261224p2"></script>
 
 <script>
 /* ============================================================
@@ -1262,7 +1262,8 @@ function lockRecover(text, from){
    ※ norm は「POS商品名の対応表」のキーを作っている。中身を変えると
       既存の対応表が引けなくなるので、core 側も触らないこと。 */
 function num(v){ return KemuriCore.num(v); }
-function escArg(s){ return String(s==null?'':s).replace(/\\/g,'\\\\').replace(/'/g,"\\'").replace(/"/g,'&quot;').replace(/</g,'&lt;'); }
+/* onclick の '…' に入れる文字。先にJSの文字として安全にし、そのあと esc でHTMLとして安全にする */
+function escArg(s){ return esc(String(s==null?'':s).replace(/\\/g,'\\\\').replace(/'/g,"\\'").replace(/\r/g,'\\r').replace(/\n/g,'\\n')); }
 function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 function norm(s){ return KemuriCore.norm(s); }
 function item(id){ return DB.items.find(i=>i.id===id); }

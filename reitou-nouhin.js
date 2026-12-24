@@ -358,16 +358,26 @@ function nhPick(id){
   if(id !== NH_SKIP) id = Number(id);
   if(x.item !== id) x.mult = 1;      /* 別の商品にしたら倍率は1から */
   x.item = id; x.how = 'hand'; x.ok = true;
-  /* 同じ納品書に同じ名前の行があれば、まとめて揃える */
-  NH.rows.forEach(y=>{ if(y !== x && y.item == null && norm(y.name) === norm(x.name)){ y.item = id; y.how = 'hand'; y.ok = true; } });
+  /* 同じ納品書に同じ名前の行があれば、まとめて揃える（名前が空の行どうしは «同じ» とみなさない） */
+  const nm = norm(x.name);
+  NH.rows.forEach(y=>{ if(nm && y !== x && y.item == null && norm(y.name) === nm){ y.item = id; y.how = 'hand'; y.ok = true; } });
   closeSheet(); render();
 }
 
 /* ---------- 在庫に無い商品を、この場で新しく足す ----------
    読み取った結果を消さずに（設定タブへ行かずに）在庫の商品を1つ足し、その行に結び付ける。
    足し方は設定タブの «商品を追加» と同じ（在庫0・発注ライン3から。数は登録のときに入荷として増える） */
+/* 納品書の仕入先を、在庫側の書き方にそろえる（空白や全角・半角の違いだけなら、今ある仕入先の名前を使う。
+   そのまま足すと仕入先が2つに分かれ、発注のカードも別になる） */
+function nhSupName(){
+  const v = String(NH.sup||'').trim().slice(0, 60), n = norm(v);
+  if(!n) return '';
+  const all = (DB.sups||[]).concat(DB.items.map(it=>it.sup||''));
+  return all.indexOf(v) >= 0 ? v : (all.find(s=>norm(s) === n) || v);
+}
 function nhNewOpen(){
   const x = NH.rows[NH.pick]; if(!x) return;
+  const sup = nhSupName();
   NH.newCat = NH.newCat || (DB.last && DB.last.cat) || CAT0;
   const name = String(x.name||'').replace(/\s+/g,' ').trim().slice(0, 40);
   openSheet('<h3>在庫に新しく足す</h3><div class="sh-sub">納品書：'+esc(x.name)+'</div>'
@@ -376,7 +386,7 @@ function nhNewOpen(){
     + '<div class="muted gap">分類</div><div class="chips" id="nh-new-cats">'+nhNewCats()+'</div>'
     + '<div class="muted gap">単位</div>'
     + '<input class="txt" id="nh-new-unit" maxlength="10" value="'+esc(String(x.unit||'').trim().slice(0,10) || '個')+'" placeholder="個・袋・kg など">'
-    + (NH.sup ? '<div class="muted gap">仕入先：'+esc(NH.sup)+'</div>' : '')
+    + (sup ? '<div class="muted gap">仕入先：'+esc(sup)+'</div>' : '')
     + '<button class="btn btn-primary gap" onclick="nhNewSave()">在庫に足して、この行に結び付ける</button>'
     + '<button class="btn btn-gray gap" onclick="nhPickOpen(NH.pick)">‹ 選ぶ画面にもどる</button>');
 }
@@ -397,14 +407,20 @@ function nhNewSave(){
   const same = DB.items.find(it=>norm(it.name) === norm(name));
   if(same){ toast('「'+same.name+'」はもう在庫にあるので、それを選びました'); nhPick(same.id); return; }
   const catK = CATS.some(c=>c.k===NH.newCat) ? NH.newCat : CAT0;
+  /* POSの対応は設定タブで足したときと同じように付ける。ただし、その名前がもう決まっているときは黙って変えない：
+     «使わない» になっている → 引くようにするか聞く ／ 別の在庫に結び付いている → 変えずに知らせる */
+  const mk = norm(name), old = autoDefault(catK) ? DB.map[mk] : null;
+  const oldIt = old && old.item !== '__skip__' ? item(old.item) : null;
+  let link = autoDefault(catK) && !oldIt;
+  if(old && old.item === '__skip__')
+    link = confirm('「'+name+'」は、POSで「使わない」になっています。\n売れたら在庫から引くようにしますか？\n（キャンセルしても、在庫には足します）');
+  const sup = nhSupName();
   const id = DB.seq++;
-  const sup = String(NH.sup||'').trim().slice(0, 60);
   DB.items.push({ id, name, stock:0, min:3, per:1, cost:0, cat:catK, sup, unit });
-  /* 設定タブで足したときと同じ。ただし、その名前がもう別の在庫に結び付いていたら変えない（売れたときに引く在庫が変わってしまうため） */
-  if(autoDefault(catK) && !DB.map[norm(name)]) DB.map[norm(name)] = { item:id, label:name };
+  if(link) DB.map[mk] = { item:id, label:name };
   addSup(sup);
   if(!save()) return;      /* 保存できなければ save() が元に戻して理由を出す。シートはそのまま */
-  toast('「'+name+'」を在庫に足しました');
+  toast('「'+name+'」を在庫に足しました' + (oldIt ? '（売れたときに引くのは、今までどおり「'+oldIt.name+'」）' : ''));
   nhPick(id);
 }
 
