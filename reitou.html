@@ -238,7 +238,7 @@
 <!-- 日別売上の読み取り（dailyFromCsv）と保存（daily.importRows）はここにある -->
 <script src="kemuri-data.js?v=20261117n2"></script>
 <!-- 納品書から入荷。画面の関数は本体の中で呼ぶ。このファイルが無いときは入口のボタンを出さない -->
-<script src="reitou-nouhin.js?v=20261218p1"></script>
+<script src="reitou-nouhin.js?v=20261224p1"></script>
 
 <script>
 /* ============================================================
@@ -1716,13 +1716,13 @@ function ordCard(g){
 
   if(!cfg.how){
     h += '<div class="warn gap">この仕入先の注文方法がまだ決まっていません。</div>'
-       + '<div class="two"><button class="btn btn-dark" onclick="setSupHow(\'' + esc(key).replace(/'/g,"\\'") + '\',\'line\')">LINEで注文</button>'
-       + '<button class="btn btn-gray" onclick="setSupHow(\'' + esc(key).replace(/'/g,"\\'") + '\',\'app\')">専用アプリ</button></div>'
+       + '<div class="two"><button class="btn btn-dark" onclick="setSupHow(\'' + escArg(key) + '\',\'line\')">LINEで注文</button>'
+       + '<button class="btn btn-gray" onclick="setSupHow(\'' + escArg(key) + '\',\'app\')">専用アプリ</button></div>'
        + '</div>';
     return h;
   }
 
-  const k = esc(key).replace(/'/g,"\\'");
+  const k = escArg(key);
   if(cfg.how === 'line'){
     h += '<label class="lab">希望納品日（入れなければ書きません）</label>'
        + '<input class="txt" type="date" value="'+esc(ORD.date)+'" onchange="ORD.date=this.value">'
@@ -1784,7 +1784,7 @@ function ordPendingCard(){
 
 /* ---------- 注文方法の設定 ---------- */
 function ordSetup(key){
-  const cfg = supCfg(key), k = esc(key).replace(/'/g,"\\'");
+  const cfg = supCfg(key), k = escArg(key);
   SHEET_NEXT = 'ord';
   openSheet('<h3>'+esc(supName(key))+'</h3><div class="sh-sub">注文のしかた</div>'
     + '<div class="chips" style="justify-content:center;margin-bottom:14px">'
@@ -1807,7 +1807,7 @@ function ordOpenLine(key){
   drawOrdLine();
 }
 function drawOrdLine(){
-  const key = ORD.sheet, k = esc(key).replace(/'/g,"\\'");
+  const key = ORD.sheet, k = escArg(key);
   SHEET_NEXT = 'ord';
   openSheet('<h3>'+esc(supName(key))+' への注文</h3>'
     + '<div class="sh-sub">送る前に直せます</div>'
@@ -1839,7 +1839,7 @@ function ordOpenApp(key){
 }
 function ordChk(id){ if(ORD.chk[id]) delete ORD.chk[id]; else ORD.chk[id] = 1; drawOrdApp(); }
 function drawOrdApp(){
-  const key = ORD.sheet, k = esc(key).replace(/'/g,"\\'"), cfg = supCfg(key);
+  const key = ORD.sheet, k = escArg(key), cfg = supCfg(key);
   const lines = ordLines(key);
   const n = lines.filter(l=>ORD.chk[l.it.id]).length;
   let h = '<h3>'+esc(supName(key))+' への注文</h3>'
@@ -3070,7 +3070,7 @@ function mapListHtml(){
     h += '<div class="hist"><span class="n">'+esc(m.label||k)+'</span>'
        + '<span class="r" style="'+(skip?'color:#c0392b':'')+'">→ '+esc(target)+'</span>'
        + '<button class="btn btn-danger btn-sm" style="padding:6px 10px;font-size:12px" '
-       +   'onclick="delMap(\'' + esc(k).replace(/'/g,"\\'") + '\')">解除</button></div>';
+       +   'onclick="delMap(\'' + escArg(k) + '\')">解除</button></div>';
   });
   if(rows.length > show.length){
     h += '<button class="btn btn-out gap" onclick="mapMore()">あと '
@@ -3169,7 +3169,7 @@ function drawItem(keep){
     h += '<label class="lab">いまの在庫</label><input class="txt" type="text" inputmode="decimal" value="'+EDIT.stock+'" onchange="EDIT.stock=Math.max(0,q1(num(this.value)))">';
   }else if(auto){
     h += '<label class="lab">POSの商品名（'+pos.length+'）</label>'
-       + (pos.length? '<div class="chips">'+pos.map(p=>'<button class="on" onclick="delMap(\''+esc(norm(p)).replace(/'/g,"\\'")+'\');openItem('+EDIT.id+')">'+esc(p)+' ✕</button>').join('')+'</div>'
+       + (pos.length? '<div class="chips">'+pos.map(p=>'<button class="on" onclick="delMap(\''+escArg(norm(p))+'\');openItem('+EDIT.id+')">'+esc(p)+' ✕</button>').join('')+'</div>'
                     : '<div class="muted">まだありません。POS CSV取込のときに設定できます。</div>')
        + '<div style="display:flex;gap:8px;margin-top:9px">'
        +   '<input class="txt" id="e-pos" placeholder="POSの商品名を追加" style="flex:1">'
@@ -3208,7 +3208,7 @@ function supPick(){
   let h = '<div class="chips">'
         + '<button class="'+(!cur && !typing ?'on':'')+'" onclick="setSup(\'\')">なし</button>'
         + list.map(x=>'<button class="'+(!typing && cur===x?'on':'')+'" '
-                    + 'onclick="setSup(\''+esc(x).replace(/'/g,"\\'")+'\')">'+esc(x)+'</button>').join('')
+                    + 'onclick="setSup(\''+escArg(x)+'\')">'+esc(x)+'</button>').join('')
         + '<button class="'+(typing?'on':'')+'" onclick="newSup()">＋ 新しく入れる</button>'
         + '</div>';
   if(typing){

@@ -400,7 +400,8 @@ function nhNewSave(){
   const id = DB.seq++;
   const sup = String(NH.sup||'').trim().slice(0, 60);
   DB.items.push({ id, name, stock:0, min:3, per:1, cost:0, cat:catK, sup, unit });
-  if(autoDefault(catK)) DB.map[norm(name)] = { item:id, label:name };   /* 設定タブで足したときと同じ */
+  /* 設定タブで足したときと同じ。ただし、その名前がもう別の在庫に結び付いていたら変えない（売れたときに引く在庫が変わってしまうため） */
+  if(autoDefault(catK) && !DB.map[norm(name)]) DB.map[norm(name)] = { item:id, label:name };
   addSup(sup);
   if(!save()) return;      /* 保存できなければ save() が元に戻して理由を出す。シートはそのまま */
   toast('「'+name+'」を在庫に足しました');
