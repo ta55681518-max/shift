@@ -216,6 +216,8 @@ const CACHE_KEY = 'kemuri_ai_cache_v1';  // AIの返事の控え（同じ内容�
 
 const num = KemuriCore.num;
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+/* onclick の '…' に入れる文字。先にJSの文字として安全にし、そのあと esc でHTMLとして安全にする（reitou.html と同じ） */
+const escArg = s => esc(String(s == null ? '' : s).replace(/\\/g,'\\\\').replace(/'/g,"\\'").replace(/\r/g,'\\r').replace(/\n/g,'\\n'));
 const yen = n => '¥' + Math.round(num(n)).toLocaleString('ja-JP');
 /* '2026-09-30' → '9/30' */
 const fmtDay = d => { const m = String(d||'').match(/^(\d{4})-(\d{2})-(\d{2})$/);
@@ -1511,7 +1513,7 @@ function viewCost(){
            + (r.status ? '　' + esc(r.status) : '') + (r.tax ? '　' + esc(r.tax) : '') + '</small></span>'
            + '<span class="rate ' + cls + '">' + (rate == null ? '—' : (Math.round(rate*10)/10) + '%') + '</span>'
            + '<button class="btn btn-out btn-sm" style="padding:8px 11px" onclick="editCost(\''
-           + esc(r.name).replace(/'/g,"\\'") + '\')">直す</button></div>';
+           + escArg(r.name) + '\')">直す</button></div>';
       });
       h += '</div>';
     });
@@ -1529,7 +1531,7 @@ function viewCost(){
        + '<label class="lab">状態</label><input class="txt" id="e-status" value="' + esc(e.status||'') + '">'
        + '<div class="two"><button class="btn btn-gray" onclick="EDIT_C={name:\'\'};render()">閉じる</button>'
        + '<button class="btn btn-primary" onclick="saveEditCost()">保存</button></div>'
-       + '<button class="btn btn-danger gap" onclick="delCost(\'' + esc(EDIT_C.name).replace(/'/g,"\\'") + '\')">この商品を削除</button>'
+       + '<button class="btn btn-danger gap" onclick="delCost(\'' + escArg(EDIT_C.name) + '\')">この商品を削除</button>'
        + '</div>';
   }
 
@@ -1687,7 +1689,7 @@ function viewRecipe(){
          + '<small>' + r.parts.map(p => esc(p.name) + ' ' + p.qty + esc(p.unit||'')).join('、') + '</small></span>'
          + '<span class="m">' + (c.mismatch ? '⚠️ 単位ずれ' : c.known ? yen(c.cost) : '単価未入力') + '</span>'
          + '<button class="btn btn-out btn-sm" style="padding:8px 11px" onclick="editRecipe(\''
-         + esc(r.name).replace(/'/g,"\\'") + '\')">直す</button></div>';
+         + escArg(r.name) + '\')">直す</button></div>';
       if(c.mismatch){
         const bad = c.parts.filter(p => p.mismatch)
           .map(p => esc(p.name) + '（レシピ ' + p.unit + ' ／ 単価 ' + p.costUnit + '）').join('、');
